@@ -5,6 +5,14 @@ export HOME=$TS
 export TS_LOGS_DIR=$TS
 export PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/system/bin:$PATH"
 umask 077
+BB=/data/adb/ksu/bin/busybox
+[ -x "$BB" ] || BB=/data/adb/ap/bin/busybox
+# Android's sh closes descriptors opened by exec in child processes, so
+# BusyBox flock could not see the lock below. BusyBox ash keeps them open.
+if [ -z "$TS_CTL_ASH" ] && [ -x "$BB" ]; then
+    export TS_CTL_ASH=1
+    exec "$BB" sh "$0" "$@"
+fi
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 running() {
@@ -63,8 +71,6 @@ esac
 mkdir -p "$TS" || fail "Could not create state directory"
 chmod 700 "$TS"
 exec 9>"$TS/control.lock" || fail "Could not open service lock"
-BB=/data/adb/ksu/bin/busybox
-[ -x "$BB" ] || BB=/data/adb/ap/bin/busybox
 [ -x "$BB" ] || fail "Root manager BusyBox is unavailable"
 "$BB" flock -n 9 || fail "Another service operation is running"
 case "$1" in
