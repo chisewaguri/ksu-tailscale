@@ -1,0 +1,34 @@
+diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
+index d869979..24cac9f 100644
+--- a/ipn/ipnlocal/local.go
++++ b/ipn/ipnlocal/local.go
+@@ -241,0 +242,2 @@ type LocalBackend struct {
++	androidHostsDone chan struct{} // closed when the Android hosts sync exits
++
+@@ -731,0 +734,2 @@ func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, lo
++	b.startAndroidHosts()
++
+@@ -1401,0 +1406 @@ func (b *LocalBackend) shutdown() {
++	b.shutdownAndroidHosts()
+diff --git a/net/dns/manager_linux.go b/net/dns/manager_linux.go
+index 392b64b..5f8c3e9 100644
+--- a/net/dns/manager_linux.go
++++ b/net/dns/manager_linux.go
+@@ -70,0 +71,4 @@ func NewOSConfigurator(logf logger.Logf, health *health.Tracker, bus *eventbus.B
++	// Android keeps its own DNS. MagicDNS names go into a hosts file instead.
++	if _, err := os.Stat("/dev/__properties__"); err == nil {
++		return NewNoopManager()
++	}
+diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
+index c8b31d0..8fbc591 100644
+--- a/wgengine/router/osrouter/router_linux.go
++++ b/wgengine/router/osrouter/router_linux.go
+@@ -1651,0 +1652,4 @@ func ipRules() []netlink.Rule {
++	// Android keeps default routes in per-network tables, not main or default.
++	if _, err := os.Stat("/dev/__properties__"); err == nil {
++		return ubntIPRules
++	}
+@@ -1702,0 +1707,3 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
++			if rule.Invert {
++				args = append(args, "not")
++			}

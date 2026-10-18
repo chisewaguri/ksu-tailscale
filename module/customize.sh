@@ -29,5 +29,4 @@ chmod 755 "$TS/bin/tailscaled" "$TS/bin/tailscale" "$MODPATH/ctl.sh" "$MODPATH/s
 # CLI, so a bare tailscaled cannot start a second daemon on default state.
 ln -sf "$TS/bin/tailscale" "$BINDIR/tailscale" || abort "Could not link tailscale"
 touch "$MODPATH/skip_mount"
-ui_print "- Tailscale installed without system mounts"
 ui_print "- Open the WebUI after reboot to connect"

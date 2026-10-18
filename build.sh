@@ -9,33 +9,23 @@ if [ ! -d "$SOURCE" ]; then
     git clone --depth 1 --branch "v$VERSION" https://github.com/tailscale/tailscale.git "$SOURCE"
 fi
 [ "$(git -C "$SOURCE" rev-parse HEAD)" = "$REVISION" ] || { printf 'Unexpected Tailscale revision\n' >&2; exit 1; }
-PATCH=$(cat <<'DIFF'
-diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
-index c8b31d0..8fbc591 100644
---- a/wgengine/router/osrouter/router_linux.go
-+++ b/wgengine/router/osrouter/router_linux.go
-@@ -1651,0 +1652,4 @@ func ipRules() []netlink.Rule {
-+	// Android keeps default routes in per-network tables, not main or default.
-+	if _, err := os.Stat("/dev/__properties__"); err == nil {
-+		return ubntIPRules
-+	}
-@@ -1702,0 +1707,3 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
-+			if rule.Invert {
-+				args = append(args, "not")
-+			}
-DIFF
-)
+PATCH_FILE="$PWD/android/tailscale.patch"
 if [ -z "$(git -C "$SOURCE" status --porcelain)" ]; then
-    printf '%s\n' "$PATCH" | git -C "$SOURCE" apply --unidiff-zero
+    git -C "$SOURCE" apply --unidiff-zero "$PATCH_FILE"
 else
-    [ "$(git -C "$SOURCE" status --porcelain)" = ' M wgengine/router/osrouter/router_linux.go' ] &&
-        [ "$(git -C "$SOURCE" diff --unified=0)" = "$PATCH" ] || { printf 'Tailscale source has unexpected local changes\n' >&2; exit 1; }
+    git -C "$SOURCE" diff --src-prefix=a/ --dst-prefix=b/ --unified=0 --no-color | cmp -s - "$PATCH_FILE" ||
+        { printf 'Tailscale source has unexpected local changes\n' >&2; exit 1; }
 fi
+# The overlay adds the hosts sync files without copying them into the checkout.
+dst="$SOURCE/ipn/ipnlocal"
+printf '{"Replace":{"%s/peerhosts.go":"%s/android/peerhosts.go","%s/peerhosts_stub.go":"%s/android/peerhosts_stub.go","%s/peerhosts_test.go":"%s/android/peerhosts_test.go"}}\n' \
+    "$dst" "$PWD" "$dst" "$PWD" "$dst" "$PWD" > build/overlay.json
+(cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidHosts' ./ipn/ipnlocal)
 
 # Linux builds include the kernel router and upstream's Android DNS and CA-root fallbacks.
 for arch in arm arm64; do
     mkdir -p "build/bin/$arch"
-    (cd "$SOURCE" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOARM=7 \
+    (cd "$SOURCE" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOARM=7 GOFLAGS=-overlay=../overlay.json \
         TAGS=ts_include_cli,ts_omit_ssh,ts_omit_systray,ts_omit_webclient \
         sh ./build_dist.sh --strip -o "../bin/$arch/tailscaled" ./cmd/tailscaled)
 done

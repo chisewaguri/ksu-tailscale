@@ -1,0 +1,143 @@
+// Copyright (c) Tailscale Inc & contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
+//go:build linux
+
+package ipnlocal
+
+import (
+	"context"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"tailscale.com/ipn"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
+	"tailscale.com/types/netmap"
+)
+
+func TestAndroidHostsRender(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts")
+	stock := "127.0.0.1 localhost\n::1 ip6-localhost"
+	if err := os.WriteFile(path, []byte(stock), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	entries := []androidHostEntry{{"nas", netip.MustParseAddr("100.64.0.2")}}
+	for range 2 {
+		if err := writeAndroidHosts(path, entries); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := stock + "\n# ksu-tailscale begin\n100.64.0.2\tnas\n# ksu-tailscale end\n"
+	if got, _ := os.ReadFile(path); string(got) != want {
+		t.Fatalf("after write:\n%q\nwant\n%q", got, want)
+	}
+	if err := writeAndroidHosts(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != stock+"\n" {
+		t.Fatalf("after cleanup: %q", got)
+	}
+	if err := writeAndroidHosts(filepath.Join(t.TempDir(), "missing"), nil); err != nil {
+		t.Fatalf("cleanup of a missing file: %v", err)
+	}
+}
+
+func TestAndroidHostsPeers(t *testing.T) {
+	b := newTestLocalBackend(t)
+	nm := &netmap.NetworkMap{
+		SelfNode: (&tailcfg.Node{
+			ID: 1, Key: key.NewNode().Public(), Name: "pixel.tail123.ts.net.",
+			Addresses: []netip.Prefix{netip.MustParsePrefix("100.64.0.1/32"), netip.MustParsePrefix("fd7a:115c:a1e0::1/128")},
+		}).View(),
+		Peers: []tailcfg.NodeView{(&tailcfg.Node{
+			ID: 2, Key: key.NewNode().Public(), Name: "nas.tail123.ts.net.",
+			Addresses: []netip.Prefix{netip.MustParsePrefix("100.64.0.2/32")},
+		}).View()},
+		DNS: tailcfg.DNSConfig{
+			Proxied: true,
+			ExtraRecords: []tailcfg.DNSRecord{
+				{Name: "nas.tail123.ts.net", Value: "10.10.10.2"},
+				{Name: "app.internal", Type: "A", Value: "10.10.10.3"},
+				{Name: "bad name", Value: "10.10.10.4"},
+			},
+		},
+	}
+	prefs := ipn.NewPrefs()
+	prefs.WantRunning = true
+	prefs.CorpDNS = true
+	b.mu.Lock()
+	b.state = ipn.Running
+	b.pm.SetPrefs(prefs.View(), ipn.NetworkProfile{})
+	b.currentNode().SetNetMap(nm)
+	b.mu.Unlock()
+
+	got := map[string]string{}
+	for _, e := range b.androidPeerHosts() {
+		got[e.Name] = e.IP.String()
+	}
+	want := map[string]string{
+		"app.internal":         "10.10.10.3",
+		"nas":                  "10.10.10.2",
+		"nas.tail123.ts.net":   "10.10.10.2",
+		"pixel":                "100.64.0.1",
+		"pixel.tail123.ts.net": "100.64.0.1",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+
+	prefs.CorpDNS = false
+	b.mu.Lock()
+	b.pm.SetPrefs(prefs.View(), ipn.NetworkProfile{})
+	b.mu.Unlock()
+	if got := b.androidPeerHosts(); len(got) != 0 {
+		t.Fatalf("CorpDNS off: got %v", got)
+	}
+}
+
+func TestAndroidHostsWatch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	changed := make(chan struct{}, 8)
+	if err := watchAndroidHosts(ctx, path, func() { changed <- struct{}{} }); err != nil {
+		t.Fatal(err)
+	}
+	// Covers both in-place rewrites and replacement with a new file.
+	for i, write := range []func() error{
+		func() error { return os.WriteFile(path, []byte("a\n"), 0o644) },
+		func() error {
+			tmp := path + ".tmp"
+			if err := os.WriteFile(tmp, []byte("b\n"), 0o644); err != nil {
+				return err
+			}
+			return os.Rename(tmp, path)
+		},
+		func() error { return os.WriteFile(path, []byte("c\n"), 0o644) },
+	} {
+		time.Sleep(1500 * time.Millisecond)
+		for len(changed) > 0 {
+			<-changed
+		}
+		if err := write(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-changed:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("write %d: no change seen", i)
+		}
+	}
+}

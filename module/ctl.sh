@@ -80,7 +80,7 @@ case "$1" in
         start || exit 1
         # Edit only these preferences so reconnecting keeps settings changed through the CLI.
         "$TS/bin/tailscale" debug localapi PATCH /localapi/v0/prefs \
-            '{"WantRunning":true,"WantRunningSet":true,"CorpDNS":false,"CorpDNSSet":true}' >/dev/null || exit 1
+            '{"WantRunning":true,"WantRunningSet":true,"CorpDNS":true,"CorpDNSSet":true}' >/dev/null || exit 1
         state=$("$TS/bin/tailscale" status --json) || exit 1
         if printf '%s\n' "$state" | grep -q '"BackendState"[[:space:]]*:[[:space:]]*"NeedsLogin"'; then
             "$TS/bin/tailscale" debug localapi POST /localapi/v0/login-interactive >/dev/null || exit 1
