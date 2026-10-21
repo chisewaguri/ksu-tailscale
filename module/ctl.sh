@@ -44,6 +44,16 @@ start() {
     fail "Daemon did not become ready. Check its log."
 }
 
+# Android reports its hostname as localhost, so name the device after the
+# phone unless the user chose a name.
+ensure_hostname() {
+    [ -z "$("$TS/bin/tailscale" get hostname 2>/dev/null)" ] || return 0
+    name=$(settings get global device_name 2>/dev/null)
+    case "$name" in ''|null) name=$(getprop ro.product.marketname) ;; esac
+    [ -n "$name" ] || name=$(getprop ro.product.model)
+    [ -z "$name" ] || "$TS/bin/tailscale" set --hostname="$name" >/dev/null 2>&1 || true
+}
+
 stop() {
     if running; then
         kill "$pid" || return 1
@@ -65,8 +75,8 @@ case "$1" in
         exit 0
         ;;
     log) [ ! -f "$TS/tailscaled.log" ] || tail -n 100 "$TS/tailscaled.log"; exit 0 ;;
-    start|stop|connect|disconnect) ;;
-    *) fail "Usage: $0 start|stop|status|connect|disconnect|log" ;;
+    start|stop|connect|disconnect|rename) ;;
+    *) fail "Usage: $0 start|stop|status|connect|disconnect|log|rename NAME" ;;
 esac
 mkdir -p "$TS" || fail "Could not create state directory"
 chmod 700 "$TS"
@@ -74,10 +84,11 @@ exec 9>"$TS/control.lock" || fail "Could not open service lock"
 [ -x "$BB" ] || fail "Root manager BusyBox is unavailable"
 "$BB" flock -n 9 || fail "Another service operation is running"
 case "$1" in
-    start) start ;;
+    start) start && ensure_hostname ;;
     stop) stop ;;
     connect)
         start || exit 1
+        ensure_hostname
         # Edit only these preferences so reconnecting keeps settings changed through the CLI.
         "$TS/bin/tailscale" debug localapi PATCH /localapi/v0/prefs \
             '{"WantRunning":true,"WantRunningSet":true,"CorpDNS":true,"CorpDNSSet":true}' >/dev/null || exit 1
@@ -93,4 +104,8 @@ case "$1" in
         fi
         ;;
     disconnect) "$TS/bin/tailscale" down ;;
+    rename)
+        [ -n "$2" ] || fail "Enter a device name"
+        running || fail "Start the daemon first"
+        "$TS/bin/tailscale" set --hostname="$2" ;;
 esac
