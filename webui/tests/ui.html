@@ -10,7 +10,12 @@ let delay = 0
 let failLog = false
 let connects = 0
 let signIns = 0
+let renamed = ''
+window.commands = []
+let copied = ''
+Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { copied = text } } })
 window.ksu = { exec(command, options, callback) {
+  window.commands.push(command.split('/').pop())
   const respond = () => {
     if (command.endsWith(' status')) window[callback](0, JSON.stringify(status), '')
     else if (command.endsWith(' connect')) {
@@ -20,8 +25,12 @@ window.ksu = { exec(command, options, callback) {
     } else if (command.startsWith('am start ')) {
       signIns++
       window[callback](0, '', '')
+    } else if (command.includes(' rename ')) {
+      renamed = command.split(' rename ')[1]
+      status = { ...status, Self: { ...status.Self, HostName: 'Pixel', DNSName: 'pixel.tail.ts.net.' } }
+      window[callback](0, '', '')
     } else if (command.endsWith(' log')) window[callback](failLog ? 1 : 0, failLog ? '' : 'daemon ready', failLog ? 'Log temporarily unavailable' : '')
-    else window[callback](1, '', 'Unexpected command')
+    else { window.lastUnexpected = command; window[callback](1, '', 'Unexpected command') }
   }
   if (command.endsWith(' status') && delay) setTimeout(respond, delay)
   else respond()
@@ -35,13 +44,14 @@ async function wait(check, message) {
   }
 }
 function click(label) {
-  const button = [...document.querySelectorAll('button, md-filled-button, md-text-button')].find(node => node.textContent.trim() === label)
+  const text = node => (node.closest('nav') ? node.lastChild.textContent : node.textContent).trim()
+  const button = [...document.querySelectorAll('button, md-filled-button, md-filled-tonal-button, md-text-button')].find(node => text(node) === label)
   assert(button && !button.disabled, `Missing enabled button: ${label}`)
   button.click()
 }
 try {
   await import('../src/main.tsx')
-  await wait(() => document.querySelector('.status')?.textContent === 'Disconnected', 'Initial status did not load')
+  await wait(() => document.querySelector('.hero-state')?.textContent === 'Disconnected', 'Initial status did not load')
   delay = 200
   document.dispatchEvent(new Event('visibilitychange'))
   click('Connect')
@@ -49,15 +59,41 @@ try {
   delay = 0
   await wait(() => signIns === 1, 'Connect was lost during polling, or sign-in did not open')
   assert(connects === 1, 'A double tap executed Connect twice')
-  status = { BackendState: 'Running', Peer: { a: { HostName: 'desktop', OS: 'linux', Online: true, TailscaleIPs: ['100.64.0.8'] }, b: { HostName: 'laptop', OS: 'windows', Online: false, TailscaleIPs: ['100.64.0.9'] } } }
+  const old = new Date(Date.now() - 3 * 86400000).toISOString()
+  status = { BackendState: 'Running', Self: { HostName: 'localhost', DNSName: 'localhost-0.tail.ts.net.', TailscaleIPs: ['100.64.0.1'] }, Peer: {
+    a: { HostName: 'desktop', DNSName: 'desktop.tail.ts.net.', OS: 'linux', Online: true, TailscaleIPs: ['100.64.0.8'] },
+    b: { HostName: 'DESKTOP-T4MJC0M', DNSName: 'laptop.tail.ts.net.', OS: 'windows', Online: false, LastSeen: old, TailscaleIPs: ['100.64.0.9', 'fd7a::9'] } } }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => document.querySelector('.status')?.textContent === 'Connected', 'Sign-in status did not update automatically')
+  await wait(() => document.querySelector('.hero-state')?.textContent === 'Connected', 'Sign-in status did not update automatically')
+  assert(document.querySelector('#device-heading').textContent === 'localhost-0', 'Device name should come from MagicDNS')
+  assert(document.querySelector('.summary')?.textContent.replace(/\s+/g, ' ').includes('1of 2devices online'), `Online summary is missing: ${document.querySelector('.summary')?.textContent}`)
+  document.querySelector('[aria-label="Rename this device"]').click()
+  const nameInput = document.querySelector('dialog input')
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(nameInput, "Pixel 'phone'")
+  nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+  // React re-renders after the input event, and Material drops clicks on a disabled button.
+  await wait(() => [...document.querySelectorAll('md-filled-tonal-button')].some(node => node.textContent.trim() === 'Save' && !node.disabled), 'Save stayed disabled')
+  click('Save')
+  await wait(() => document.querySelector('#device-heading').textContent === 'pixel', 'Rename did not refresh the name')
+  assert(renamed === `'Pixel '\\''phone'\\'''`, `Rename was not shell-quoted: ${renamed}`)
   click('Devices')
+  await wait(() => document.querySelectorAll('.group h3').length === 3, 'Devices are not grouped by online state')
+  const groups = [...document.querySelectorAll('.group h3')].map(node => node.textContent)
+  assert(groups[0] === 'This device' && groups[1].startsWith('Online') && groups[2].startsWith('Offline'), `Wrong groups: ${groups}`)
+  assert(document.querySelector('.group .peer strong').textContent === 'pixel', 'This device row should show the MagicDNS name')
+  assert(document.querySelector('.group .peer small').textContent === 'Android · 100.64.0.1', `This device should read as Android: ${document.querySelector('.group .peer small').textContent}`)
+  assert(document.querySelector('.offline .peer-state').textContent === '3 days ago', 'Offline device lacks last seen')
+  assert(document.querySelector('.offline small').textContent === 'Windows · 100.64.0.9', `Row should show system and IPv4 only: ${document.querySelector('.offline small').textContent}`)
+  document.querySelector('.offline .peer-row').click()
+  await wait(() => document.querySelectorAll('.offline .copy-row').length === 3, 'Expanded row should offer name, IPv4 and IPv6')
+  document.querySelector('.offline .copy-row').click()
+  await wait(() => document.querySelector('.notice')?.textContent === 'Name copied', 'Copying the name did not confirm')
+  assert(copied === 'laptop.tail.ts.net', `Copied the wrong value: ${copied}`)
   await wait(() => document.querySelector('input[type=search]'), 'Device search is missing')
   const input = document.querySelector('input[type=search]')
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'WINDOWS')
   input.dispatchEvent(new Event('input', { bubbles: true }))
-  await wait(() => document.querySelectorAll('.peer strong').length === 1, 'Device search did not filter')
+  await wait(() => document.querySelectorAll('.peer strong').length === 1, 'Device search did not filter, or kept this device')
   assert(document.querySelector('.peer strong').textContent === 'laptop', 'Device search selected the wrong peer')
   click('Log')
   await wait(() => document.querySelector('pre')?.textContent === 'daemon ready', 'Log did not load')
@@ -68,10 +104,10 @@ try {
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => !document.querySelector('[role=alert]'), 'Recovered log left a stale failure banner')
   document.title = 'WebUI checks passed'
-  document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, search, log recovery.'
+  document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, rename, online groups, expand and copy, search, log recovery.'
 } catch (error) {
   document.title = 'WebUI checks failed'
-  document.querySelector('#result').textContent = `WebUI checks failed: ${error.message}`
+  document.querySelector('#result').textContent = `WebUI checks failed: ${error.message} | ${window.commands.slice(-6).join(', ')} | ${document.querySelector('[role=alert]')?.textContent ?? ''}`
   console.error(error)
 }
 </script>

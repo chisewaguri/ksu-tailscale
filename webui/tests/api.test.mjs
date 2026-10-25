@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { authURL, command, copyText, openLogin, parseStatus, shellQuote } from '../src/api.ts'
+import { authURL, command, copyText, lastSeen, machineName, openLogin, parseStatus, shellQuote } from '../src/api.ts'
 
 test('bridge errors, status parsing, and sign-in quoting', async () => {
   globalThis.window = globalThis
@@ -65,4 +65,18 @@ test('copy uses the WebView fallback when clipboard permission is denied', async
     globalThis.document = originalDocument
     globalThis.HTMLElement = originalHTMLElement
   }
+})
+
+test('device names come from MagicDNS and last seen reads naturally', () => {
+  assert.equal(machineName({ HostName: 'localhost', DNSName: 'localhost-0.tail.ts.net.' }), 'localhost-0')
+  assert.equal(machineName({ HostName: 'DESKTOP-T4MJC0M' }), 'DESKTOP-T4MJC0M')
+  const now = Date.parse('2026-11-28T12:00:00Z')
+  assert.equal(lastSeen('0001-01-01T00:00:00Z', now), '')
+  assert.equal(lastSeen(undefined, now), '')
+  assert.equal(lastSeen('2026-11-28T11:59:40Z', now), 'just now')
+  assert.equal(lastSeen('2026-11-28T11:15:00Z', now), '45 min ago')
+  assert.equal(lastSeen('2026-11-28T07:00:00Z', now), '5 h ago')
+  assert.equal(lastSeen('2026-11-27T10:00:00Z', now), 'yesterday')
+  assert.equal(lastSeen('2026-11-23T12:51:15Z', now), '5 days ago')
+  assert.match(lastSeen('2026-10-01T00:00:00Z', now), /2026/)
 })

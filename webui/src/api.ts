@@ -10,6 +10,7 @@ export interface Peer {
   Online?: boolean
   OS?: string
   ExitNode?: boolean
+  LastSeen?: string
 }
 
 export interface Status {
@@ -21,9 +22,9 @@ export interface Status {
   Health?: string[]
 }
 
-export async function command(action: 'status' | 'start' | 'stop' | 'connect' | 'disconnect' | 'log'): Promise<string> {
+export async function command(action: 'status' | 'start' | 'stop' | 'connect' | 'disconnect' | 'log' | 'rename', ...args: string[]): Promise<string> {
   if (!isKsuWebui()) throw new Error('Open this WebUI in KernelSU or APatch Manager.')
-  const { errno, stdout, stderr } = await exec(`sh ${ctl} ${action}`)
+  const { errno, stdout, stderr } = await exec(`sh ${ctl} ${action}${args.map((arg) => ` ${shellQuote(arg)}`).join('')}`)
   if (errno !== 0) throw new Error(stderr.trim() || stdout.trim() || `Command failed with exit code ${errno}.`)
   return stdout
 }
@@ -32,7 +33,7 @@ function isPeer(value: unknown): value is Peer {
   if (!value || typeof value !== 'object') return false
   const peer = value as Record<string, unknown>
   return typeof peer.HostName === 'string' &&
-    ['DNSName', 'OS'].every((key) => peer[key] == null || typeof peer[key] === 'string') &&
+    ['DNSName', 'OS', 'LastSeen'].every((key) => peer[key] == null || typeof peer[key] === 'string') &&
     ['Online', 'ExitNode'].every((key) => peer[key] == null || typeof peer[key] === 'boolean') &&
     (peer.TailscaleIPs == null || Array.isArray(peer.TailscaleIPs) && peer.TailscaleIPs.every((ip) => typeof ip === 'string'))
 }
@@ -83,4 +84,41 @@ export async function copyText(value: string): Promise<void> {
     field.remove()
     if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
   }
+}
+
+/** The MagicDNS label, which is what other devices type to reach this one. */
+export function machineName(peer: Peer): string {
+  return peer.DNSName?.split('.')[0] || peer.HostName || 'Unnamed device'
+}
+
+/** Rough age of a timestamp, or an empty string when Tailscale has none. */
+export function lastSeen(value: string | undefined, now = Date.now()): string {
+  const time = value ? Date.parse(value) : NaN
+  if (!Number.isFinite(time) || time <= 0) return ''
+  const minutes = Math.max(0, Math.round((now - time) / 60000))
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${hours} h ago`
+  const days = Math.round(hours / 24)
+  if (days < 30) return days === 1 ? 'yesterday' : `${days} days ago`
+  return new Date(time).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+const osNames: Record<string, string> = { linux: 'Linux', windows: 'Windows', android: 'Android', ios: 'iOS', macos: 'macOS', freebsd: 'FreeBSD', openbsd: 'OpenBSD', tvos: 'tvOS', js: 'Browser' }
+
+/** Human name for the OS string Tailscale reports. */
+export function osLabel(os: string | undefined): string {
+  if (!os) return 'Unknown OS'
+  return osNames[os.toLowerCase()] ?? os
+}
+
+export type DeviceKind = 'phone' | 'tv' | 'computer'
+
+/** Rough device shape from the OS, for the row icon. */
+export function deviceKind(os: string | undefined): DeviceKind {
+  const value = os?.toLowerCase()
+  if (value === 'android' || value === 'ios') return 'phone'
+  if (value === 'tvos') return 'tv'
+  return 'computer'
 }
