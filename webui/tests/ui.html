@@ -8,6 +8,8 @@
 let status = { BackendState: 'DaemonStopped' }
 let delay = 0
 let failLog = false
+let failExitNode = false
+let advertiseExitNode = false
 let connects = 0
 let signIns = 0
 let renamed = ''
@@ -18,7 +20,12 @@ window.ksu = { exec(command, options, callback) {
   window.commands.push(command.split('/').pop())
   const respond = () => {
     if (command.endsWith(' status')) window[callback](0, JSON.stringify(status), '')
-    else if (command.endsWith(' connect')) {
+    else if (command.endsWith(' advertise-exit-node')) window[callback](0, advertiseExitNode ? 'true\n' : 'false\n', '')
+    else if (command.includes(' advertise-exit-node ')) {
+      if (failExitNode) { window[callback](1, '', 'Exit node failed'); return }
+      advertiseExitNode = command.endsWith(" 'on'")
+      window[callback](0, '', '')
+    } else if (command.endsWith(' connect')) {
       connects++
       status = { BackendState: 'NeedsLogin', AuthURL: 'https://login.tailscale.com/a/test' }
       window[callback](0, '', '')
@@ -76,6 +83,27 @@ try {
   click('Save')
   await wait(() => document.querySelector('#device-heading').textContent === 'pixel', 'Rename did not refresh the name')
   assert(renamed === `'Pixel '\\''phone'\\'''`, `Rename was not shell-quoted: ${renamed}`)
+  await wait(() => !document.querySelector('main')?.getAttribute('aria-busy') || document.querySelector('main')?.getAttribute('aria-busy') === 'false', 'Rename stayed busy')
+  const exitSwitch = document.querySelector('.setting md-switch')
+  assert(exitSwitch && !exitSwitch.disabled && !exitSwitch.selected, 'Exit node switch should be enabled and off when connected')
+  failExitNode = true
+  exitSwitch.click()
+  await wait(() => document.querySelector('[role=alert]')?.textContent.includes('Exit node failed'), 'Failed exit-node toggle did not show an error')
+  assert(!exitSwitch.selected, 'Failed exit-node toggle should keep the switch off')
+  failExitNode = false
+  exitSwitch.click()
+  await wait(() => exitSwitch.selected && document.querySelector('.setting-hint')?.textContent.includes('Approve this device'), 'Exit node switch did not enter waiting-for-approval state')
+  status = { ...status, Self: { ...status.Self, ExitNodeOption: true } }
+  document.dispatchEvent(new Event('visibilitychange'))
+  await wait(() => document.querySelector('.setting-hint')?.textContent.includes('Active'), 'Approved exit node did not show Active state')
+  advertiseExitNode = false
+  document.dispatchEvent(new Event('visibilitychange'))
+  await wait(() => !exitSwitch.selected, 'External exit-node change did not turn the switch off')
+  exitSwitch.click()
+  await wait(() => exitSwitch.selected && document.querySelector('.setting-hint')?.textContent.includes('Active'), 'Exit node switch did not re-enable after external off')
+  exitSwitch.click()
+  await wait(() => !advertiseExitNode && !exitSwitch.selected && document.querySelector('.notice')?.textContent === 'Exit node disabled', 'Exit node did not turn off')
+  status = { ...status, Self: { ...status.Self, ExitNodeOption: false } }
   click('Devices')
   await wait(() => document.querySelectorAll('.group h3').length === 3, 'Devices are not grouped by online state')
   const groups = [...document.querySelectorAll('.group h3')].map(node => node.textContent)
@@ -104,7 +132,7 @@ try {
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => !document.querySelector('[role=alert]'), 'Recovered log left a stale failure banner')
   document.title = 'WebUI checks passed'
-  document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, rename, online groups, expand and copy, search, log recovery.'
+  document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, rename, exit node, online groups, expand and copy, search, log recovery.'
 } catch (error) {
   document.title = 'WebUI checks failed'
   document.querySelector('#result').textContent = `WebUI checks failed: ${error.message} | ${window.commands.slice(-6).join(', ')} | ${document.querySelector('[role=alert]')?.textContent ?? ''}`

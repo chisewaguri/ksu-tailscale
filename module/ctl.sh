@@ -74,9 +74,18 @@ case "$1" in
         printf '{"BackendState":"DaemonStopped"}\n'
         exit 0
         ;;
+    advertise-exit-node)
+        if [ $# -eq 1 ]; then
+            if running; then
+                exec "$TS/bin/tailscale" get advertise-exit-node
+            fi
+            printf 'false\n'
+            exit 0
+        fi
+        ;;
     log) [ ! -f "$TS/tailscaled.log" ] || tail -n 100 "$TS/tailscaled.log"; exit 0 ;;
     start|stop|connect|disconnect|rename) ;;
-    *) fail "Usage: $0 start|stop|status|connect|disconnect|log|rename NAME" ;;
+    *) fail "Usage: $0 start|stop|status|connect|disconnect|log|rename NAME|advertise-exit-node [on|off]" ;;
 esac
 mkdir -p "$TS" || fail "Could not create state directory"
 chmod 700 "$TS"
@@ -108,4 +117,13 @@ case "$1" in
         [ -n "$2" ] || fail "Enter a device name"
         running || fail "Start the daemon first"
         "$TS/bin/tailscale" set --hostname="$2" ;;
+    advertise-exit-node)
+        [ $# -eq 2 ] || fail "Usage: $0 advertise-exit-node [on|off]"
+        case "$2" in
+            on) val=true ;;
+            off) val=false ;;
+            *) fail "Usage: $0 advertise-exit-node [on|off]" ;;
+        esac
+        running || fail "Start the daemon first"
+        "$TS/bin/tailscale" set --advertise-exit-node="$val" ;;
 esac

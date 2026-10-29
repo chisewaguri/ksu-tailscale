@@ -123,10 +123,15 @@ main { max-width: 640px; margin: auto; padding: 8px 16px calc(120px + var(--wind
 /* Secondary facts sit flat below the cards so they never compete with them. */
 .details { margin: 32px 0 0; padding: 0 8px; }
 .details > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
+.details > div.setting { padding: 12px 0; }
 .details > div:last-child { border-bottom: 0; }
 dt { color: var(--md-sys-color-on-surface-variant); font-size: 14px; }
+.setting dt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.setting-label { font-size: 15px; color: var(--md-sys-color-on-surface); }
+.setting-hint { font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
 dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 dd md-text-button { margin-right: -12px; }
+dd md-switch { flex-shrink: 0; }
 
 .search { display: block; width: 100%; min-height: 56px; padding: 0 24px; border: 0; border-radius: 28px; font: inherit; background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface); }
 .search::placeholder { color: var(--md-sys-color-on-surface-variant); opacity: 1; }

@@ -1,3 +1,15 @@
+diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
+index 1b0ee60..4002d3b 100644
+--- a/cmd/tailscaled/tailscaled.go
++++ b/cmd/tailscaled/tailscaled.go
+@@ -836,0 +837,7 @@ func handleSubnetsInNetstack() bool {
++	if runtime.GOOS == "linux" {
++		// Android has no IP forwarding or forwarded-traffic routes, so handle
++		// exit-node and subnet traffic in netstack via local sockets instead.
++		if _, err := os.Stat("/dev/__properties__"); err == nil {
++			return true
++		}
++	}
 diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
 index d869979..24cac9f 100644
 --- a/ipn/ipnlocal/local.go
@@ -19,6 +31,74 @@ index 392b64b..5f8c3e9 100644
 +	if _, err := os.Stat("/dev/__properties__"); err == nil {
 +		return NewNoopManager()
 +	}
+diff --git a/net/dns/resolver/tsdns.go b/net/dns/resolver/tsdns.go
+index 3e22a83..6a8d453 100644
+--- a/net/dns/resolver/tsdns.go
++++ b/net/dns/resolver/tsdns.go
+@@ -491,0 +492,13 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
++	if runtime.GOOS == "linux" && net.DefaultResolver.Dial != nil {
++		// Android has no /etc/resolv.conf, so forward raw peer DNS queries
++		// through feature/androiddns's framed net.DefaultResolver.Dial hook.
++		if _, err := os.Stat("/dev/__properties__"); err == nil {
++			ans, err := queryViaResolverDial(ctx, net.DefaultResolver.Dial, q)
++			if err != nil {
++				metricDNSExitProxyErrorForward.Add(1)
++				return nil, err
++			}
++			return ans, nil
++		}
++	}
++
+@@ -542,0 +556,35 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
++func queryViaResolverDial(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), q []byte) ([]byte, error) {
++	if len(q) > 0xffff {
++		return nil, errors.New("DNS query too large")
++	}
++	c, err := dial(ctx, "tcp", "")
++	if err != nil {
++		return nil, err
++	}
++	defer c.Close()
++	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
++	defer stop()
++	deadline, ok := ctx.Deadline()
++	if !ok {
++		deadline = time.Now().Add(5 * time.Second)
++	}
++	_ = c.SetDeadline(deadline)
++	frame := make([]byte, 2+len(q))
++	frame[0] = byte(len(q) >> 8)
++	frame[1] = byte(len(q))
++	copy(frame[2:], q)
++	if _, err := c.Write(frame); err != nil {
++		return nil, err
++	}
++	var hdr [2]byte
++	if _, err := io.ReadFull(c, hdr[:]); err != nil {
++		return nil, err
++	}
++	ansLen := int(hdr[0])<<8 | int(hdr[1])
++	ans := make([]byte, ansLen)
++	if _, err := io.ReadFull(c, ans); err != nil {
++		return nil, err
++	}
++	return ans, nil
++}
++
+diff --git a/wgengine/netstack/netstack_userping.go b/wgengine/netstack/netstack_userping.go
+index d42c8fb..db4601e 100644
+--- a/wgengine/netstack/netstack_userping.go
++++ b/wgengine/netstack/netstack_userping.go
+@@ -59,0 +60,9 @@ func (ns *Impl) sendOutboundUserPing(dstIP netip.Addr, timeout time.Duration) er
++		if runtime.GOOS == "linux" {
++			if _, statErr := os.Stat("/dev/__properties__"); statErr == nil {
++				ping := "/system/bin/ping"
++				if dstIP.Is6() {
++					ping = "/system/bin/ping6"
++				}
++				return exec.Command(ping, "-c", "1", "-w", "3", dstIP.String()).Run()
++			}
++		}
 diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
 index c8b31d0..8fbc591 100644
 --- a/wgengine/router/osrouter/router_linux.go

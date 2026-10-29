@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
-import type { DetailedHTMLProps, HTMLAttributes } from 'react'
+import type { DetailedHTMLProps, FormEvent, HTMLAttributes } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/filled-tonal-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/progress/circular-progress.js'
-import { command, copyText, deviceKind, lastSeen, machineName, openLogin, osLabel, parseStatus } from './api'
+import '@material/web/switch/switch.js'
+import { command, copyText, deviceKind, lastSeen, machineName, openLogin, osLabel, parseBool, parseStatus } from './api'
 import type { Peer, Status } from './api'
 import './style.css'
 
 type MaterialElement = DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & { disabled?: boolean; indeterminate?: boolean }
+type SwitchElement = DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & { disabled?: boolean; selected?: boolean }
 declare module 'react' {
   namespace JSX {
     interface IntrinsicElements {
@@ -17,6 +19,7 @@ declare module 'react' {
       'md-filled-tonal-button': MaterialElement
       'md-text-button': MaterialElement
       'md-circular-progress': MaterialElement
+      'md-switch': SwitchElement
     }
   }
 }
@@ -75,6 +78,7 @@ function PeerRow({ peer, busy, open, onToggle, onCopy, state }: { peer: Peer; bu
     </button>
     {open && <div className="peer-actions">
       {peer.ExitNode && <p>Exit node in use</p>}
+      {peer.ExitNodeOption && !peer.ExitNode && <p>Exit node available</p>}
       {copies.map(([label, noun, value]) => value && <button key={label} className="copy-row" disabled={busy} onClick={() => onCopy(value, noun)}>
         <span><small>{label}</small><span className={label === 'Name' ? '' : 'mono'}>{value}</span></span><Icon d={icons.copy} />
       </button>)}
@@ -85,6 +89,7 @@ function PeerRow({ peer, busy, open, onToggle, onCopy, state }: { peer: Peer; bu
 function App() {
   const [page, setPage] = useState<Page>('overview')
   const [status, setStatus] = useState<Status>()
+  const [advertiseExitNode, setAdvertiseExitNode] = useState(false)
   const [log, setLog] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -94,6 +99,7 @@ function App() {
   const [draftName, setDraftName] = useState('')
   const [openPeer, setOpenPeer] = useState('')
   const renameDialog = useRef<HTMLDialogElement>(null)
+  const exitSwitch = useRef<HTMLElement>(null)
   const locked = useRef(false)
   const polling = useRef<Promise<unknown> | undefined>(undefined)
 
@@ -132,6 +138,8 @@ function App() {
       return
     }
     try {
+      if (next.BackendState === 'DaemonStopped') setAdvertiseExitNode(false)
+      else setAdvertiseExitNode(parseBool(await command('advertise-exit-node')))
       if (page === 'log') setLog(await command('log'))
       setRefreshError('')
     } catch (cause) {
@@ -159,6 +167,12 @@ function App() {
     return () => window.clearTimeout(timeout)
   }, [notice])
 
+  useEffect(() => {
+    // md-switch binds the checked attribute, not the property, so keep its inner input synced after clicks.
+    const input = exitSwitch.current?.shadowRoot?.querySelector('input')
+    if (input) input.checked = advertiseExitNode
+  }, [advertiseExitNode, status?.BackendState, page])
+
   const problem = error || refreshError
   const state = status?.BackendState
   const running = state === 'Running'
@@ -175,6 +189,17 @@ function App() {
   const allPeers = Object.values(status?.Peer ?? {})
   const total = allPeers.length
   const onlineCount = allPeers.filter((peer) => peer.Online).length
+  const usingExitNode = allPeers.some((peer) => peer.ExitNode)
+  const exitNodeActive = advertiseExitNode && Boolean(self?.ExitNodeOption)
+  const exitNodeHint = !running
+    ? 'Connect to share this device’s internet'
+    : usingExitNode && !advertiseExitNode
+      ? 'Turn off your current exit node first'
+      : exitNodeActive
+        ? 'Active · other devices can route through this phone'
+        : advertiseExitNode
+          ? 'Approve this device in the Tailscale admin console'
+          : 'Route other tailnet devices through this phone'
   const needle = query.trim().toLowerCase()
   const matches = (peer: Peer) => !needle || [machineName(peer), peer.HostName, peer.DNSName, peer.OS, osLabel(peer.OS), ...(peer.TailscaleIPs ?? [])]
     .some((value) => value?.toLowerCase().includes(needle))
@@ -232,6 +257,20 @@ function App() {
     })
   }
 
+  function toggleExitNode(event: FormEvent<HTMLElement>) {
+    const control = event.currentTarget as HTMLElement & { selected: boolean }
+    const want = !advertiseExitNode
+    control.selected = advertiseExitNode
+    const input = control.shadowRoot?.querySelector('input')
+    if (input) input.checked = advertiseExitNode
+    void run(async () => {
+      await command('advertise-exit-node', want ? 'on' : 'off')
+      const next = await refresh()
+      if (!next) return
+      setNotice(want ? (next.Self?.ExitNodeOption ? 'Exit node enabled' : 'Exit node advertised · approve in admin console') : 'Exit node disabled')
+    })
+  }
+
   const group = (label: string, list: [string, Peer][]) => list.length > 0 && <div className="group">
     <h3>{label}<span>{list.length}</span></h3>
     <ul className="peers">{list.map(([id, peer]) => <PeerRow key={id} peer={peer} busy={busy} open={openPeer === id} onToggle={() => setOpenPeer(openPeer === id ? '' : id)} onCopy={copy} />)}</ul>
@@ -273,6 +312,21 @@ function App() {
           {status?.Health?.length ? <ul className="health" aria-label="Warnings">{status.Health.map((message) => <li key={message}>{message}</li>)}</ul> : null}
 
           <dl className="details">
+            {!stopped && <div className="setting">
+              <dt>
+                <span className="setting-label">Run as exit node</span>
+                <small className="setting-hint">{exitNodeHint}</small>
+              </dt>
+              <dd>
+                <md-switch
+                  ref={exitSwitch}
+                  selected={advertiseExitNode}
+                  disabled={busy || !running || (usingExitNode && !advertiseExitNode)}
+                  aria-label="Run as exit node"
+                  onChange={toggleExitNode}
+                />
+              </dd>
+            </div>}
             <div><dt>Version</dt><dd>{status?.Version?.split('-')[0] ?? '–'}</dd></div>
             <div><dt>Background service</dt><dd><md-text-button disabled={busy || !status} onClick={() => action(stopped ? 'start' : 'stop')}>{stopped ? 'Start' : 'Stop'}</md-text-button></dd></div>
           </dl>

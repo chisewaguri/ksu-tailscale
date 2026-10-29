@@ -18,9 +18,11 @@ else
 fi
 # The overlay adds the hosts sync files without copying them into the checkout.
 dst="$SOURCE/ipn/ipnlocal"
-printf '{"Replace":{"%s/peerhosts.go":"%s/android/peerhosts.go","%s/peerhosts_stub.go":"%s/android/peerhosts_stub.go","%s/peerhosts_test.go":"%s/android/peerhosts_test.go"}}\n' \
-    "$dst" "$PWD" "$dst" "$PWD" "$dst" "$PWD" > build/overlay.json
+dns_dst="$SOURCE/net/dns/resolver"
+printf '{"Replace":{"%s/peerhosts.go":"%s/android/peerhosts.go","%s/peerhosts_stub.go":"%s/android/peerhosts_stub.go","%s/peerhosts_test.go":"%s/android/peerhosts_test.go","%s/android_exitnode_test.go":"%s/android/exitnode_dns_test.go"}}\n' \
+    "$dst" "$PWD" "$dst" "$PWD" "$dst" "$PWD" "$dns_dst" "$PWD" > build/overlay.json
 (cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidHosts' ./ipn/ipnlocal)
+(cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidExitNode' ./net/dns/resolver)
 
 # Linux builds include the kernel router and upstream's Android DNS and CA-root fallbacks.
 for arch in arm arm64; do

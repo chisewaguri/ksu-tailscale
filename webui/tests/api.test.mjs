@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { authURL, command, copyText, lastSeen, machineName, openLogin, parseStatus, shellQuote } from '../src/api.ts'
+import { authURL, command, copyText, lastSeen, machineName, openLogin, parseBool, parseStatus, shellQuote } from '../src/api.ts'
 
 test('bridge errors, status parsing, and sign-in quoting', async () => {
   globalThis.window = globalThis
@@ -10,6 +10,11 @@ test('bridge errors, status parsing, and sign-in quoting', async () => {
   assert.equal(parseStatus('{"BackendState":"Stopped","Peer":null,"Health":null}').BackendState, 'Stopped')
   assert.throws(() => parseStatus('{"BackendState":"Running","Peer":{"a":null}}'), /invalid status/)
   assert.throws(() => parseStatus('{"BackendState":"Running","Self":{"HostName":7}}'), /invalid status/)
+  assert.throws(() => parseStatus('{"BackendState":"Running","Self":{"HostName":"phone","ExitNodeOption":"yes"}}'), /invalid status/)
+  assert.equal(parseStatus('{"BackendState":"Running","Self":{"HostName":"phone","ExitNodeOption":true}}').Self?.ExitNodeOption, true)
+  assert.equal(parseBool('true\n'), true)
+  assert.equal(parseBool('false\n'), false)
+  assert.throws(() => parseBool('maybe'), /invalid setting/)
   assert.throws(() => parseStatus('{"BackendState":"Running","Health":[{}]}'), /invalid status/)
   assert.throws(() => authURL('javascript:alert(1)'), /Invalid sign-in/)
   assert.throws(() => authURL('https://user:password@example.com/'), /Invalid sign-in/)
@@ -24,6 +29,8 @@ test('bridge errors, status parsing, and sign-in quoting', async () => {
     globalThis[callback](0, '{"BackendState":"Running"}', '')
   }
   assert.equal(parseStatus(await command('status')).BackendState, 'Running')
+  await command('advertise-exit-node', 'on')
+  assert.ok(invoked.endsWith(" advertise-exit-node 'on'"))
   await openLogin("https://login.tailscale.com/a/test?name=a'b")
   assert.ok(invoked.endsWith(shellQuote(authURL("https://login.tailscale.com/a/test?name=a'b"))))
   delete globalThis.ksu

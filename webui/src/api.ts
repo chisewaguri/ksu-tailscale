@@ -10,6 +10,7 @@ export interface Peer {
   Online?: boolean
   OS?: string
   ExitNode?: boolean
+  ExitNodeOption?: boolean
   LastSeen?: string
 }
 
@@ -22,7 +23,9 @@ export interface Status {
   Health?: string[]
 }
 
-export async function command(action: 'status' | 'start' | 'stop' | 'connect' | 'disconnect' | 'log' | 'rename', ...args: string[]): Promise<string> {
+export type ControlAction = 'status' | 'start' | 'stop' | 'connect' | 'disconnect' | 'log' | 'rename' | 'advertise-exit-node'
+
+export async function command(action: ControlAction, ...args: string[]): Promise<string> {
   if (!isKsuWebui()) throw new Error('Open this WebUI in KernelSU or APatch Manager.')
   const { errno, stdout, stderr } = await exec(`sh ${ctl} ${action}${args.map((arg) => ` ${shellQuote(arg)}`).join('')}`)
   if (errno !== 0) throw new Error(stderr.trim() || stdout.trim() || `Command failed with exit code ${errno}.`)
@@ -34,8 +37,15 @@ function isPeer(value: unknown): value is Peer {
   const peer = value as Record<string, unknown>
   return typeof peer.HostName === 'string' &&
     ['DNSName', 'OS', 'LastSeen'].every((key) => peer[key] == null || typeof peer[key] === 'string') &&
-    ['Online', 'ExitNode'].every((key) => peer[key] == null || typeof peer[key] === 'boolean') &&
+    ['Online', 'ExitNode', 'ExitNodeOption'].every((key) => peer[key] == null || typeof peer[key] === 'boolean') &&
     (peer.TailscaleIPs == null || Array.isArray(peer.TailscaleIPs) && peer.TailscaleIPs.every((ip) => typeof ip === 'string'))
+}
+
+export function parseBool(output: string): boolean {
+  const value = output.trim()
+  if (value === 'true') return true
+  if (value === 'false') return false
+  throw new Error('Tailscale returned an invalid setting.')
 }
 
 export function parseStatus(output: string): Status {
