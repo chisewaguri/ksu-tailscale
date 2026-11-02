@@ -16,13 +16,15 @@ else
     git -C "$SOURCE" diff --src-prefix=a/ --dst-prefix=b/ --unified=0 --no-color | cmp -s - "$PATCH_FILE" ||
         { printf 'Tailscale source has unexpected local changes\n' >&2; exit 1; }
 fi
-# The overlay adds the hosts sync files without copying them into the checkout.
+# The overlay adds the Android hosts sync and Taildrop files without copying them into the checkout.
 dst="$SOURCE/ipn/ipnlocal"
 dns_dst="$SOURCE/net/dns/resolver"
-printf '{"Replace":{"%s/peerhosts.go":"%s/android/peerhosts.go","%s/peerhosts_stub.go":"%s/android/peerhosts_stub.go","%s/peerhosts_test.go":"%s/android/peerhosts_test.go","%s/android_exitnode_test.go":"%s/android/exitnode_dns_test.go"}}\n' \
-    "$dst" "$PWD" "$dst" "$PWD" "$dst" "$PWD" "$dns_dst" "$PWD" > build/overlay.json
+td_dst="$SOURCE/feature/taildrop"
+printf '{"Replace":{"%s/peerhosts.go":"%s/android/peerhosts.go","%s/peerhosts_stub.go":"%s/android/peerhosts_stub.go","%s/peerhosts_test.go":"%s/android/peerhosts_test.go","%s/android_exitnode_test.go":"%s/android/exitnode_dns_test.go","%s/android_taildrop.go":"%s/android/taildrop.go","%s/android_taildrop_test.go":"%s/android/taildrop_test.go"}}\n' \
+    "$dst" "$PWD" "$dst" "$PWD" "$dst" "$PWD" "$dns_dst" "$PWD" "$td_dst" "$PWD" "$td_dst" "$PWD" > build/overlay.json
 (cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidHosts' ./ipn/ipnlocal)
 (cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidExitNode' ./net/dns/resolver)
+(cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidTaildrop' ./feature/taildrop)
 
 # Linux builds include the kernel router and upstream's Android DNS and CA-root fallbacks.
 for arch in arm arm64; do

@@ -10,6 +10,14 @@ index 1b0ee60..4002d3b 100644
 +			return true
 +		}
 +	}
+diff --git a/feature/taildrop/paths.go b/feature/taildrop/paths.go
+index 76054ef..22ac32e 100644
+--- a/feature/taildrop/paths.go
++++ b/feature/taildrop/paths.go
+@@ -27,0 +28,3 @@ func (e *Extension) setPlatformDefaultDirectFileRoot() {
++	if e.setAndroidFileOps() {
++		return
++	}
 diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
 index d869979..24cac9f 100644
 --- a/ipn/ipnlocal/local.go
