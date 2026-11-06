@@ -26,6 +26,30 @@ running() {
     esac
 }
 
+# Join init's mount namespace for /storage/emulated/0 and isolate /dev/pts so
+# Taildrop and Tailscale SSH work at boot even without ksu-ssh installed.
+launch_daemon() {
+    trap '' HUP
+    DEVPTS=/data/adb/ssh/usr/libexec/ssh-core/sshd-private-devpts
+    [ -x "$DEVPTS" ] && exec "$DEVPTS" "$@"
+    if [ -x "$BB" ]; then
+        ns_ok=0
+        "$BB" nsenter -t 1 -m -- true 2>/dev/null && ns_ok=1
+        # BusyBox unshare -m defaults to MS_PRIVATE, which hides storage
+        # mounted after first unlock. Require --propagation slave.
+        devpts_cmd='"$1" mount -t devpts -o nosuid,noexec,newinstance,ptmxmode=0666,mode=0620,gid=2000 devpts /dev/pts'
+        if [ "$ns_ok" -eq 1 ]; then
+            if "$BB" nsenter -t 1 -m -- "$BB" unshare -m --propagation slave -- "$BB" sh -c "$devpts_cmd" _ "$BB" 2>/dev/null; then
+                set -- "$BB" unshare -m --propagation slave -- "$BB" sh -c "$devpts_cmd; shift; exec \"\$@\"" _ "$BB" "$@"
+            fi
+            set -- "$BB" nsenter -t 1 -m -- "$@"
+        elif "$BB" unshare -m --propagation slave -- "$BB" sh -c "$devpts_cmd" _ "$BB" 2>/dev/null; then
+            set -- "$BB" unshare -m --propagation slave -- "$BB" sh -c "$devpts_cmd; shift; exec \"\$@\"" _ "$BB" "$@"
+        fi
+    fi
+    exec "$@"
+}
+
 start() {
     running && return 0
     if [ ! -e /dev/net/tun ] && [ -c /dev/tun ]; then
@@ -33,7 +57,7 @@ start() {
         ln -s /dev/tun /dev/net/tun || fail "Could not expose the TUN device"
     fi
     [ -c /dev/net/tun ] || fail "Kernel TUN device is unavailable"
-    nohup "$TS/bin/tailscaled" --statedir="$TS" --socket="$TS/tailscaled.sock" --tun=tailscale0 </dev/null >"$TS/tailscaled.log" 2>&1 9>&- &
+    launch_daemon "$TS/bin/tailscaled" --statedir="$TS" --socket="$TS/tailscaled.sock" --tun=tailscale0 </dev/null >"$TS/tailscaled.log" 2>&1 9>&- &
     pid=$!
     printf '%s\n' "$pid" > "$PIDFILE" || { kill "$pid"; fail "Could not record daemon PID"; }
     for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -83,9 +107,18 @@ case "$1" in
             exit 0
         fi
         ;;
+    ssh)
+        if [ $# -eq 1 ]; then
+            if running; then
+                exec "$TS/bin/tailscale" get ssh
+            fi
+            printf 'false\n'
+            exit 0
+        fi
+        ;;
     log) [ ! -f "$TS/tailscaled.log" ] || tail -n 100 "$TS/tailscaled.log"; exit 0 ;;
     start|stop|connect|disconnect|rename) ;;
-    *) fail "Usage: $0 start|stop|status|connect|disconnect|log|rename NAME|advertise-exit-node [on|off]" ;;
+    *) fail "Usage: $0 start|stop|status|connect|disconnect|log|rename NAME|advertise-exit-node [on|off]|ssh [on|off]" ;;
 esac
 mkdir -p "$TS" || fail "Could not create state directory"
 chmod 700 "$TS"
@@ -126,4 +159,13 @@ case "$1" in
         esac
         running || fail "Start the daemon first"
         "$TS/bin/tailscale" set --advertise-exit-node="$val" ;;
+    ssh)
+        [ $# -eq 2 ] || fail "Usage: $0 ssh [on|off]"
+        case "$2" in
+            on) val=true ;;
+            off) val=false ;;
+            *) fail "Usage: $0 ssh [on|off]" ;;
+        esac
+        running || fail "Start the daemon first"
+        "$TS/bin/tailscale" set --ssh="$val" ;;
 esac

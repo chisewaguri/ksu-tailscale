@@ -10,6 +10,8 @@ let delay = 0
 let failLog = false
 let failExitNode = false
 let advertiseExitNode = false
+let failSSH = false
+let sshEnabled = false
 let connects = 0
 let signIns = 0
 let renamed = ''
@@ -24,6 +26,11 @@ window.ksu = { exec(command, options, callback) {
     else if (command.includes(' advertise-exit-node ')) {
       if (failExitNode) { window[callback](1, '', 'Exit node failed'); return }
       advertiseExitNode = command.endsWith(" 'on'")
+      window[callback](0, '', '')
+    } else if (command.endsWith(' ssh')) window[callback](0, sshEnabled ? 'true\n' : 'false\n', '')
+    else if (command.includes(' ssh ')) {
+      if (failSSH) { window[callback](1, '', 'SSH failed'); return }
+      sshEnabled = command.endsWith(" 'on'")
       window[callback](0, '', '')
     } else if (command.endsWith(' connect')) {
       connects++
@@ -104,6 +111,17 @@ try {
   exitSwitch.click()
   await wait(() => !advertiseExitNode && !exitSwitch.selected && document.querySelector('.notice')?.textContent === 'Exit node disabled', 'Exit node did not turn off')
   status = { ...status, Self: { ...status.Self, ExitNodeOption: false } }
+  const sshSwitch = document.querySelectorAll('.setting md-switch')[1]
+  assert(sshSwitch && !sshSwitch.disabled && !sshSwitch.selected, 'SSH switch should be enabled and off when connected')
+  failSSH = true
+  sshSwitch.click()
+  await wait(() => document.querySelector('[role=alert]')?.textContent.includes('SSH failed'), 'Failed SSH toggle did not show an error')
+  assert(!sshSwitch.selected, 'Failed SSH toggle should keep the switch off')
+  failSSH = false
+  sshSwitch.click()
+  await wait(() => sshSwitch.selected && document.querySelectorAll('.setting-hint')[1]?.textContent === 'ssh root@pixel', 'SSH switch did not turn on')
+  sshSwitch.click()
+  await wait(() => !sshEnabled && !sshSwitch.selected && document.querySelector('.notice')?.textContent === 'Tailscale SSH disabled', 'SSH switch did not turn off')
   click('Devices')
   await wait(() => document.querySelectorAll('.group h3').length === 3, 'Devices are not grouped by online state')
   const groups = [...document.querySelectorAll('.group h3')].map(node => node.textContent)

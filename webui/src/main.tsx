@@ -90,6 +90,7 @@ function App() {
   const [page, setPage] = useState<Page>('overview')
   const [status, setStatus] = useState<Status>()
   const [advertiseExitNode, setAdvertiseExitNode] = useState(false)
+  const [sshEnabled, setSshEnabled] = useState(false)
   const [log, setLog] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -100,6 +101,7 @@ function App() {
   const [openPeer, setOpenPeer] = useState('')
   const renameDialog = useRef<HTMLDialogElement>(null)
   const exitSwitch = useRef<HTMLElement>(null)
+  const sshSwitch = useRef<HTMLElement>(null)
   const locked = useRef(false)
   const polling = useRef<Promise<unknown> | undefined>(undefined)
 
@@ -138,8 +140,14 @@ function App() {
       return
     }
     try {
-      if (next.BackendState === 'DaemonStopped') setAdvertiseExitNode(false)
-      else setAdvertiseExitNode(parseBool(await command('advertise-exit-node')))
+      if (next.BackendState === 'DaemonStopped') {
+        setAdvertiseExitNode(false)
+        setSshEnabled(false)
+      } else {
+        const [exitRaw, sshRaw] = await Promise.all([command('advertise-exit-node'), command('ssh')])
+        setAdvertiseExitNode(parseBool(exitRaw))
+        setSshEnabled(parseBool(sshRaw))
+      }
       if (page === 'log') setLog(await command('log'))
       setRefreshError('')
     } catch (cause) {
@@ -169,9 +177,11 @@ function App() {
 
   useEffect(() => {
     // md-switch binds the checked attribute, not the property, so keep its inner input synced after clicks.
-    const input = exitSwitch.current?.shadowRoot?.querySelector('input')
-    if (input) input.checked = advertiseExitNode
-  }, [advertiseExitNode, status?.BackendState, page])
+    const exitInput = exitSwitch.current?.shadowRoot?.querySelector('input')
+    if (exitInput) exitInput.checked = advertiseExitNode
+    const sshInput = sshSwitch.current?.shadowRoot?.querySelector('input')
+    if (sshInput) sshInput.checked = sshEnabled
+  }, [advertiseExitNode, sshEnabled, status?.BackendState, page])
 
   const problem = error || refreshError
   const state = status?.BackendState
@@ -200,6 +210,11 @@ function App() {
         : advertiseExitNode
           ? 'Approve this device in the Tailscale admin console'
           : 'Route other tailnet devices through this phone'
+  const sshHint = !running
+    ? 'Connect to enable Tailscale SSH'
+    : sshEnabled
+      ? (selfName ? `ssh root@${selfName}` : 'Active on port 22')
+      : 'Let tailnet devices open a shell on port 22'
   const needle = query.trim().toLowerCase()
   const matches = (peer: Peer) => !needle || [machineName(peer), peer.HostName, peer.DNSName, peer.OS, osLabel(peer.OS), ...(peer.TailscaleIPs ?? [])]
     .some((value) => value?.toLowerCase().includes(needle))
@@ -271,6 +286,20 @@ function App() {
     })
   }
 
+  function toggleSSH(event: FormEvent<HTMLElement>) {
+    const control = event.currentTarget as HTMLElement & { selected: boolean }
+    const want = !sshEnabled
+    control.selected = sshEnabled
+    const input = control.shadowRoot?.querySelector('input')
+    if (input) input.checked = sshEnabled
+    void run(async () => {
+      await command('ssh', want ? 'on' : 'off')
+      const next = await refresh()
+      if (!next) return
+      setNotice(want ? 'Tailscale SSH enabled' : 'Tailscale SSH disabled')
+    })
+  }
+
   const group = (label: string, list: [string, Peer][]) => list.length > 0 && <div className="group">
     <h3>{label}<span>{list.length}</span></h3>
     <ul className="peers">{list.map(([id, peer]) => <PeerRow key={id} peer={peer} busy={busy} open={openPeer === id} onToggle={() => setOpenPeer(openPeer === id ? '' : id)} onCopy={copy} />)}</ul>
@@ -324,6 +353,21 @@ function App() {
                   disabled={busy || !running || (usingExitNode && !advertiseExitNode)}
                   aria-label="Run as exit node"
                   onChange={toggleExitNode}
+                />
+              </dd>
+            </div>}
+            {!stopped && <div className="setting">
+              <dt>
+                <span className="setting-label">Tailscale SSH</span>
+                <small className="setting-hint">{sshHint}</small>
+              </dt>
+              <dd>
+                <md-switch
+                  ref={sshSwitch}
+                  selected={sshEnabled}
+                  disabled={busy || !running}
+                  aria-label="Tailscale SSH"
+                  onChange={toggleSSH}
                 />
               </dd>
             </div>}

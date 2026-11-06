@@ -31,6 +31,8 @@ test('bridge errors, status parsing, and sign-in quoting', async () => {
   assert.equal(parseStatus(await command('status')).BackendState, 'Running')
   await command('advertise-exit-node', 'on')
   assert.ok(invoked.endsWith(" advertise-exit-node 'on'"))
+  await command('ssh', 'on')
+  assert.ok(invoked.endsWith(" ssh 'on'"))
   await openLogin("https://login.tailscale.com/a/test?name=a'b")
   assert.ok(invoked.endsWith(shellQuote(authURL("https://login.tailscale.com/a/test?name=a'b"))))
   delete globalThis.ksu

@@ -19,7 +19,7 @@ index 76054ef..22ac32e 100644
 +		return
 +	}
 diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
-index d869979..24cac9f 100644
+index d869979..5045480 100644
 --- a/ipn/ipnlocal/local.go
 +++ b/ipn/ipnlocal/local.go
 @@ -241,0 +242,2 @@ type LocalBackend struct {
@@ -30,6 +30,10 @@ index d869979..24cac9f 100644
 +
 @@ -1401,0 +1406 @@ func (b *LocalBackend) shutdown() {
 +	b.shutdownAndroidHosts()
+@@ -8233,0 +8239,3 @@ func (b *LocalBackend) updateSELinuxHealthWarning() {
++	if _, err := os.Stat("/dev/__properties__"); err == nil {
++		return
++	}
 diff --git a/net/dns/manager_linux.go b/net/dns/manager_linux.go
 index 392b64b..5f8c3e9 100644
 --- a/net/dns/manager_linux.go
@@ -92,6 +96,50 @@ index 3e22a83..6a8d453 100644
 +	}
 +	return ans, nil
 +}
++
+diff --git a/ssh/tailssh/incubator.go b/ssh/tailssh/incubator.go
+index 69bb81a..5ff915e 100644
+--- a/ssh/tailssh/incubator.go
++++ b/ssh/tailssh/incubator.go
+@@ -489,0 +490,3 @@ func shouldAttemptLoginShell(dlogf logger.Logf, ia incubatorArgs) bool {
++	if isAndroid() {
++		return false
++	}
+@@ -1082,0 +1086 @@ func (ss *sshSession) startWithPTY() (ptyFile, tty *os.File, err error) {
++	chownAndroidPTY(tty, ss.conn.localUser)
+diff --git a/ssh/tailssh/process_unix.go b/ssh/tailssh/process_unix.go
+index 1a8243a..ea7b32d 100644
+--- a/ssh/tailssh/process_unix.go
++++ b/ssh/tailssh/process_unix.go
+@@ -96,0 +97,3 @@ func systemHostKeyFile(typ string) string {
++	if p, ok := androidSystemHostKeyFile(typ); ok {
++		return p
++	}
+diff --git a/ssh/tailssh/user_unix.go b/ssh/tailssh/user_unix.go
+index eb19418..c252aa2 100644
+--- a/ssh/tailssh/user_unix.go
++++ b/ssh/tailssh/user_unix.go
+@@ -75,0 +76,3 @@ func defaultPathForUser(u *user.User) string {
++	if p, ok := androidDefaultPath(); ok {
++		return p
++	}
+diff --git a/util/osuser/group_ids.go b/util/osuser/group_ids.go
+index 34d15c9..14f8fb7 100644
+--- a/util/osuser/group_ids.go
++++ b/util/osuser/group_ids.go
+@@ -37,0 +38,4 @@ func GetGroupIds(user *user.User) ([]string, error) {
++	if ids, ok := androidGroupIDs(user); ok {
++		return ids, nil
++	}
++
+diff --git a/util/osuser/user.go b/util/osuser/user.go
+index 3fdbfbb..40c9922 100644
+--- a/util/osuser/user.go
++++ b/util/osuser/user.go
+@@ -98,0 +99,4 @@ func lookup(usernameOrUID string, std lookupStd, wantShell bool) (*user.User, st
++	if u, shell, ok, err := lookupAndroidUser(usernameOrUID, wantShell); ok {
++		return u, shell, err
++	}
 +
 diff --git a/wgengine/netstack/netstack_userping.go b/wgengine/netstack/netstack_userping.go
 index d42c8fb..db4601e 100644

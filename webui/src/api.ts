@@ -23,7 +23,7 @@ export interface Status {
   Health?: string[]
 }
 
-export type ControlAction = 'status' | 'start' | 'stop' | 'connect' | 'disconnect' | 'log' | 'rename' | 'advertise-exit-node'
+export type ControlAction = 'status' | 'start' | 'stop' | 'connect' | 'disconnect' | 'log' | 'rename' | 'advertise-exit-node' | 'ssh'
 
 export async function command(action: ControlAction, ...args: string[]): Promise<string> {
   if (!isKsuWebui()) throw new Error('Open this WebUI in KernelSU or APatch Manager.')

@@ -16,21 +16,25 @@ else
     git -C "$SOURCE" diff --src-prefix=a/ --dst-prefix=b/ --unified=0 --no-color | cmp -s - "$PATCH_FILE" ||
         { printf 'Tailscale source has unexpected local changes\n' >&2; exit 1; }
 fi
-# The overlay adds the Android hosts sync and Taildrop files without copying them into the checkout.
+# The overlay adds the Android hosts sync, Taildrop, and SSH files without copying them into the checkout.
 dst="$SOURCE/ipn/ipnlocal"
 dns_dst="$SOURCE/net/dns/resolver"
 td_dst="$SOURCE/feature/taildrop"
-printf '{"Replace":{"%s/peerhosts.go":"%s/android/peerhosts.go","%s/peerhosts_stub.go":"%s/android/peerhosts_stub.go","%s/peerhosts_test.go":"%s/android/peerhosts_test.go","%s/android_exitnode_test.go":"%s/android/exitnode_dns_test.go","%s/android_taildrop.go":"%s/android/taildrop.go","%s/android_taildrop_test.go":"%s/android/taildrop_test.go"}}\n' \
-    "$dst" "$PWD" "$dst" "$PWD" "$dst" "$PWD" "$dns_dst" "$PWD" "$td_dst" "$PWD" "$td_dst" "$PWD" > build/overlay.json
+user_dst="$SOURCE/util/osuser"
+ssh_dst="$SOURCE/ssh/tailssh"
+printf '{"Replace":{"%s/peerhosts.go":"%s/android/peerhosts.go","%s/peerhosts_stub.go":"%s/android/peerhosts_stub.go","%s/peerhosts_test.go":"%s/android/peerhosts_test.go","%s/android_exitnode_test.go":"%s/android/exitnode_dns_test.go","%s/android_taildrop.go":"%s/android/taildrop.go","%s/android_taildrop_test.go":"%s/android/taildrop_test.go","%s/android_osuser.go":"%s/android/ssh_osuser.go","%s/android_osuser_test.go":"%s/android/ssh_osuser_test.go","%s/android_tailssh.go":"%s/android/ssh_tailssh.go","%s/android_tailssh_test.go":"%s/android/ssh_tailssh_test.go"}}\n' \
+    "$dst" "$PWD" "$dst" "$PWD" "$dst" "$PWD" "$dns_dst" "$PWD" "$td_dst" "$PWD" "$td_dst" "$PWD" "$user_dst" "$PWD" "$user_dst" "$PWD" "$ssh_dst" "$PWD" "$ssh_dst" "$PWD" > build/overlay.json
 (cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidHosts' ./ipn/ipnlocal)
 (cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidExitNode' ./net/dns/resolver)
 (cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidTaildrop' ./feature/taildrop)
+(cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidSSH' ./util/osuser)
+(cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidTailssh' ./ssh/tailssh)
 
 # Linux builds include the kernel router and upstream's Android DNS and CA-root fallbacks.
 for arch in arm arm64; do
     mkdir -p "build/bin/$arch"
     (cd "$SOURCE" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOARM=7 GOFLAGS=-overlay=../overlay.json \
-        TAGS=ts_include_cli,ts_omit_ssh,ts_omit_systray,ts_omit_webclient \
+        TAGS=ts_include_cli,ts_omit_systray,ts_omit_webclient \
         sh ./build_dist.sh --strip -o "../bin/$arch/tailscaled" ./cmd/tailscaled)
 done
 pnpm --dir webui install --frozen-lockfile
