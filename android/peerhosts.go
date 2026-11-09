@@ -39,6 +39,7 @@ func (b *LocalBackend) startAndroidHosts() {
 	if _, err := os.Stat("/dev/__properties__"); err != nil {
 		return
 	}
+	b.startAndroidWakelock()
 	raw, err := os.ReadFile(androidHostsTargetFile)
 	target := strings.TrimSpace(string(raw))
 	if err != nil || target == "" {

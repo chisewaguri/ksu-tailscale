@@ -12,6 +12,7 @@ let failExitNode = false
 let advertiseExitNode = false
 let failSSH = false
 let sshEnabled = false
+let keepAwake = false
 let connects = 0
 let signIns = 0
 let renamed = ''
@@ -31,6 +32,10 @@ window.ksu = { exec(command, options, callback) {
     else if (command.includes(' ssh ')) {
       if (failSSH) { window[callback](1, '', 'SSH failed'); return }
       sshEnabled = command.endsWith(" 'on'")
+      window[callback](0, '', '')
+    } else if (command.endsWith(' keep-awake')) window[callback](0, keepAwake ? 'true\n' : 'false\n', '')
+    else if (command.includes(' keep-awake ')) {
+      keepAwake = command.endsWith(" 'on'")
       window[callback](0, '', '')
     } else if (command.endsWith(' connect')) {
       connects++
@@ -122,6 +127,12 @@ try {
   await wait(() => sshSwitch.selected && document.querySelectorAll('.setting-hint')[1]?.textContent === 'ssh root@pixel', 'SSH switch did not turn on')
   sshSwitch.click()
   await wait(() => !sshEnabled && !sshSwitch.selected && document.querySelector('.notice')?.textContent === 'Tailscale SSH disabled', 'SSH switch did not turn off')
+  const awakeSwitch = document.querySelectorAll('.setting md-switch')[2]
+  assert(awakeSwitch && !awakeSwitch.disabled && !awakeSwitch.selected, 'Keep awake switch should be enabled and off')
+  awakeSwitch.click()
+  await wait(() => keepAwake && awakeSwitch.selected && document.querySelector('.notice')?.textContent === 'Keep awake enabled', 'Keep awake did not turn on')
+  awakeSwitch.click()
+  await wait(() => !keepAwake && !awakeSwitch.selected && document.querySelector('.notice')?.textContent === 'Keep awake disabled', 'Keep awake did not turn off')
   click('Devices')
   await wait(() => document.querySelectorAll('.group h3').length === 3, 'Devices are not grouped by online state')
   const groups = [...document.querySelectorAll('.group h3')].map(node => node.textContent)

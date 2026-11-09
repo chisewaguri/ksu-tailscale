@@ -91,6 +91,7 @@ function App() {
   const [status, setStatus] = useState<Status>()
   const [advertiseExitNode, setAdvertiseExitNode] = useState(false)
   const [sshEnabled, setSshEnabled] = useState(false)
+  const [keepAwake, setKeepAwake] = useState(false)
   const [log, setLog] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -102,6 +103,7 @@ function App() {
   const renameDialog = useRef<HTMLDialogElement>(null)
   const exitSwitch = useRef<HTMLElement>(null)
   const sshSwitch = useRef<HTMLElement>(null)
+  const awakeSwitch = useRef<HTMLElement>(null)
   const locked = useRef(false)
   const polling = useRef<Promise<unknown> | undefined>(undefined)
 
@@ -143,10 +145,16 @@ function App() {
       if (next.BackendState === 'DaemonStopped') {
         setAdvertiseExitNode(false)
         setSshEnabled(false)
+        setKeepAwake(parseBool(await command('keep-awake')))
       } else {
-        const [exitRaw, sshRaw] = await Promise.all([command('advertise-exit-node'), command('ssh')])
+        const [exitRaw, sshRaw, awakeRaw] = await Promise.all([
+          command('advertise-exit-node'),
+          command('ssh'),
+          command('keep-awake'),
+        ])
         setAdvertiseExitNode(parseBool(exitRaw))
         setSshEnabled(parseBool(sshRaw))
+        setKeepAwake(parseBool(awakeRaw))
       }
       if (page === 'log') setLog(await command('log'))
       setRefreshError('')
@@ -181,7 +189,9 @@ function App() {
     if (exitInput) exitInput.checked = advertiseExitNode
     const sshInput = sshSwitch.current?.shadowRoot?.querySelector('input')
     if (sshInput) sshInput.checked = sshEnabled
-  }, [advertiseExitNode, sshEnabled, status?.BackendState, page])
+    const awakeInput = awakeSwitch.current?.shadowRoot?.querySelector('input')
+    if (awakeInput) awakeInput.checked = keepAwake
+  }, [advertiseExitNode, sshEnabled, keepAwake, status?.BackendState, page])
 
   const problem = error || refreshError
   const state = status?.BackendState
@@ -300,6 +310,20 @@ function App() {
     })
   }
 
+  function toggleKeepAwake(event: FormEvent<HTMLElement>) {
+    const control = event.currentTarget as HTMLElement & { selected: boolean }
+    const want = !keepAwake
+    control.selected = keepAwake
+    const input = control.shadowRoot?.querySelector('input')
+    if (input) input.checked = keepAwake
+    void run(async () => {
+      await command('keep-awake', want ? 'on' : 'off')
+      const next = await refresh()
+      if (!next) return
+      setNotice(want ? 'Keep awake enabled' : 'Keep awake disabled')
+    })
+  }
+
   const group = (label: string, list: [string, Peer][]) => list.length > 0 && <div className="group">
     <h3>{label}<span>{list.length}</span></h3>
     <ul className="peers">{list.map(([id, peer]) => <PeerRow key={id} peer={peer} busy={busy} open={openPeer === id} onToggle={() => setOpenPeer(openPeer === id ? '' : id)} onCopy={copy} />)}</ul>
@@ -371,6 +395,21 @@ function App() {
                 />
               </dd>
             </div>}
+            <div className="setting">
+              <dt>
+                <span className="setting-label">Keep awake</span>
+                <small className="setting-hint">{keepAwake ? 'Holding a wakelock while running · uses more battery' : 'Prevent sleep for exit node, SSH, or Serve · uses more battery'}</small>
+              </dt>
+              <dd>
+                <md-switch
+                  ref={awakeSwitch}
+                  selected={keepAwake}
+                  disabled={busy || !status}
+                  aria-label="Keep awake"
+                  onChange={toggleKeepAwake}
+                />
+              </dd>
+            </div>
             <div><dt>Version</dt><dd>{status?.Version?.split('-')[0] ?? '–'}</dd></div>
             <div><dt>Background service</dt><dd><md-text-button disabled={busy || !status} onClick={() => action(stopped ? 'start' : 'stop')}>{stopped ? 'Start' : 'Stop'}</md-text-button></dd></div>
           </dl>

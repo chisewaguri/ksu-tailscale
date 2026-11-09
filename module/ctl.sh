@@ -1,6 +1,14 @@
 #!/system/bin/sh
 TS=/data/adb/tailscale
 PIDFILE=$TS/tailscaled.pid
+KEEP_AWAKE=$TS/keep_awake
+WAKELOCK=ksu_tailscale
+# 90-second timed kernel wakelock. tailscaled refreshes it while running so a crash cannot leak it.
+WAKELOCK_NS=90000000000
+WAKE_LOCK_FILE=${TS_WAKE_LOCK_FILE:-/sys/power/wake_lock}
+WAKE_UNLOCK_FILE=${TS_WAKE_UNLOCK_FILE:-/sys/power/wake_unlock}
+WAKE_LOCK_FILE=${TS_WAKE_LOCK_FILE:-/sys/power/wake_lock}
+WAKE_UNLOCK_FILE=${TS_WAKE_UNLOCK_FILE:-/sys/power/wake_unlock}
 export HOME=$TS
 export TS_LOGS_DIR=$TS
 export PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/system/bin:$PATH"
@@ -15,6 +23,12 @@ if [ -z "$TS_CTL_ASH" ] && [ -x "$BB" ]; then
 fi
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
+wakelock_acquire() {
+    [ -w "$WAKE_LOCK_FILE" ] && printf '%s\n' "$WAKELOCK" > "$WAKE_LOCK_FILE" 2>/dev/null || true
+}
+wakelock_release() {
+    [ -w "$WAKE_UNLOCK_FILE" ] && printf '%s\n' "$WAKELOCK" > "$WAKE_UNLOCK_FILE" 2>/dev/null || true
+}
 running() {
     [ -f "$PIDFILE" ] || return 1
     read -r pid < "$PIDFILE"
@@ -63,7 +77,10 @@ start() {
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         sleep 1
         running || { tail -n 30 "$TS/tailscaled.log" >&2; return 1; }
-        "$TS/bin/tailscale" status --json >/dev/null 2>&1 && return 0
+        if "$TS/bin/tailscale" status --json >/dev/null 2>&1; then
+            [ ! -f "$KEEP_AWAKE" ] || wakelock_acquire || true
+            return 0
+        fi
     done
     fail "Daemon did not become ready. Check its log."
 }
@@ -87,6 +104,7 @@ stop() {
         done
         running && fail "Daemon is still stopping. Its PID file has been kept."
     fi
+    wakelock_release
     rm -f "$PIDFILE"
 }
 
@@ -116,9 +134,19 @@ case "$1" in
             exit 0
         fi
         ;;
+    keep-awake)
+        if [ $# -eq 1 ]; then
+            if [ -f "$KEEP_AWAKE" ]; then
+                printf 'true\n'
+            else
+                printf 'false\n'
+            fi
+            exit 0
+        fi
+        ;;
     log) [ ! -f "$TS/tailscaled.log" ] || tail -n 100 "$TS/tailscaled.log"; exit 0 ;;
     start|stop|connect|disconnect|rename) ;;
-    *) fail "Usage: $0 start|stop|status|connect|disconnect|log|rename NAME|advertise-exit-node [on|off]|ssh [on|off]" ;;
+    *) fail "Usage: $0 start|stop|status|connect|disconnect|log|rename NAME|advertise-exit-node [on|off]|ssh [on|off]|keep-awake [on|off]" ;;
 esac
 mkdir -p "$TS" || fail "Could not create state directory"
 chmod 700 "$TS"
@@ -134,6 +162,7 @@ case "$1" in
         # Edit only these preferences so reconnecting keeps settings changed through the CLI.
         "$TS/bin/tailscale" debug localapi PATCH /localapi/v0/prefs \
             '{"WantRunning":true,"WantRunningSet":true,"CorpDNS":true,"CorpDNSSet":true}' >/dev/null || exit 1
+        [ ! -f "$KEEP_AWAKE" ] || wakelock_acquire || true
         state=$("$TS/bin/tailscale" status --json) || exit 1
         if printf '%s\n' "$state" | grep -q '"BackendState"[[:space:]]*:[[:space:]]*"NeedsLogin"'; then
             "$TS/bin/tailscale" debug localapi POST /localapi/v0/login-interactive >/dev/null || exit 1
@@ -145,7 +174,9 @@ case "$1" in
             fail "Sign-in URL is not ready. Refresh to check again."
         fi
         ;;
-    disconnect) "$TS/bin/tailscale" down ;;
+    disconnect)
+        "$TS/bin/tailscale" down || exit 1
+        wakelock_release ;;
     rename)
         [ -n "$2" ] || fail "Enter a device name"
         running || fail "Start the daemon first"
@@ -168,4 +199,18 @@ case "$1" in
         esac
         running || fail "Start the daemon first"
         "$TS/bin/tailscale" set --ssh="$val" ;;
+    keep-awake)
+        [ $# -eq 2 ] || fail "Usage: $0 keep-awake [on|off]"
+        case "$2" in
+            on)
+                [ -w "$WAKE_LOCK_FILE" ] || fail "Kernel wakelock is unavailable"
+                : > "$KEEP_AWAKE" || fail "Could not save keep-awake setting"
+                if running; then wakelock_acquire; fi
+                ;;
+            off)
+                rm -f "$KEEP_AWAKE"
+                wakelock_release
+                ;;
+            *) fail "Usage: $0 keep-awake [on|off]" ;;
+        esac ;;
 esac
