@@ -9,9 +9,8 @@ let status = { BackendState: 'DaemonStopped' }
 let delay = 0
 let failLog = false
 let failExitNode = false
-let advertiseExitNode = false
 let failSSH = false
-let sshEnabled = false
+let prefs = { AdvertiseRoutes: [], ExitNodeAllowLANAccess: false, RouteAll: false, ShieldsUp: false, RunSSH: false }
 let keepAwake = false
 let connects = 0
 let signIns = 0
@@ -23,15 +22,30 @@ window.ksu = { exec(command, options, callback) {
   window.commands.push(command.split('/').pop())
   const respond = () => {
     if (command.endsWith(' status')) window[callback](0, JSON.stringify(status), '')
-    else if (command.endsWith(' advertise-exit-node')) window[callback](0, advertiseExitNode ? 'true\n' : 'false\n', '')
+    else if (command.endsWith(' prefs')) window[callback](0, JSON.stringify(prefs), '')
     else if (command.includes(' advertise-exit-node ')) {
       if (failExitNode) { window[callback](1, '', 'Exit node failed'); return }
-      advertiseExitNode = command.endsWith(" 'on'")
+      prefs = { ...prefs, AdvertiseRoutes: command.endsWith(" 'on'") ? ['0.0.0.0/0', '::/0'] : [] }
       window[callback](0, '', '')
-    } else if (command.endsWith(' ssh')) window[callback](0, sshEnabled ? 'true\n' : 'false\n', '')
-    else if (command.includes(' ssh ')) {
+    } else if (command.includes(' exit-node ')) {
+      const target = command.split(" exit-node '")[1]?.replace(/'$/, '') ?? ''
+      prefs = { ...prefs, ExitNodeID: target ? 'n-exit' : '', ExitNodeIP: target }
+      if (status.Peer) {
+        status = { ...status, Peer: Object.fromEntries(Object.entries(status.Peer).map(([k, p]) => [k, { ...p, ExitNode: Boolean(target && p.TailscaleIPs?.includes(target)) }])) }
+      }
+      window[callback](0, '', '')
+    } else if (command.includes(' exit-node-allow-lan-access ')) {
+      prefs = { ...prefs, ExitNodeAllowLANAccess: command.endsWith(" 'on'") }
+      window[callback](0, '', '')
+    } else if (command.includes(' accept-routes ')) {
+      prefs = { ...prefs, RouteAll: command.endsWith(" 'on'") }
+      window[callback](0, '', '')
+    } else if (command.includes(' shields-up ')) {
+      prefs = { ...prefs, ShieldsUp: command.endsWith(" 'on'") }
+      window[callback](0, '', '')
+    } else if (command.includes(' ssh ')) {
       if (failSSH) { window[callback](1, '', 'SSH failed'); return }
-      sshEnabled = command.endsWith(" 'on'")
+      prefs = { ...prefs, RunSSH: command.endsWith(" 'on'") }
       window[callback](0, '', '')
     } else if (command.endsWith(' keep-awake')) window[callback](0, keepAwake ? 'true\n' : 'false\n', '')
     else if (command.includes(' keep-awake ')) {
@@ -68,6 +82,10 @@ function click(label) {
   assert(button && !button.disabled, `Missing enabled button: ${label}`)
   button.click()
 }
+function switchByLabel(label) {
+  const row = [...document.querySelectorAll('.setting')].find(node => node.querySelector('.setting-label')?.textContent === label)
+  return row?.querySelector('md-switch')
+}
 try {
   await import('../src/main.tsx')
   await wait(() => document.querySelector('.hero-state')?.textContent === 'Disconnected', 'Initial status did not load')
@@ -80,7 +98,7 @@ try {
   assert(connects === 1, 'A double tap executed Connect twice')
   const old = new Date(Date.now() - 3 * 86400000).toISOString()
   status = { BackendState: 'Running', Self: { HostName: 'localhost', DNSName: 'localhost-0.tail.ts.net.', TailscaleIPs: ['100.64.0.1'] }, Peer: {
-    a: { HostName: 'desktop', DNSName: 'desktop.tail.ts.net.', OS: 'linux', Online: true, TailscaleIPs: ['100.64.0.8'] },
+    a: { HostName: 'desktop', DNSName: 'desktop.tail.ts.net.', OS: 'linux', Online: true, ExitNodeOption: true, TailscaleIPs: ['100.64.0.8'] },
     b: { HostName: 'DESKTOP-T4MJC0M', DNSName: 'laptop.tail.ts.net.', OS: 'windows', Online: false, LastSeen: old, TailscaleIPs: ['100.64.0.9', 'fd7a::9'] } } }
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => document.querySelector('.hero-state')?.textContent === 'Connected', 'Sign-in status did not update automatically')
@@ -96,7 +114,35 @@ try {
   await wait(() => document.querySelector('#device-heading').textContent === 'pixel', 'Rename did not refresh the name')
   assert(renamed === `'Pixel '\\''phone'\\'''`, `Rename was not shell-quoted: ${renamed}`)
   await wait(() => !document.querySelector('main')?.getAttribute('aria-busy') || document.querySelector('main')?.getAttribute('aria-busy') === 'false', 'Rename stayed busy')
-  const exitSwitch = document.querySelector('.setting md-switch')
+
+  // Pick a remote exit node, toggle LAN access, then clear exit node.
+  click('Choose')
+  const desktopOption = [...document.querySelectorAll('.picker button')].find(node => node.textContent.includes('desktop'))
+  assert(desktopOption, 'Exit node picker missing desktop peer')
+  desktopOption.click()
+  await wait(() => document.querySelector('.notice')?.textContent === 'Using desktop as exit node', 'Selecting remote exit node failed')
+  const lanSwitch = switchByLabel('Allow local network access')
+  assert(lanSwitch && !lanSwitch.disabled && !lanSwitch.selected, 'LAN access switch should appear when using an exit node')
+  lanSwitch.click()
+  await wait(() => prefs.ExitNodeAllowLANAccess && lanSwitch.selected, 'LAN access did not enable')
+  lanSwitch.click()
+  await wait(() => !prefs.ExitNodeAllowLANAccess && !lanSwitch.selected, 'LAN access did not disable')
+  // Even if the chosen exit node vanishes from Peer status, Change must stay enabled to clear it.
+  const savedPeers = status.Peer
+  status = { ...status, Peer: {} }
+  document.dispatchEvent(new Event('visibilitychange'))
+  await wait(() => document.querySelector('.setting-hint')?.textContent === 'Using unavailable exit node', 'Unavailable exit node hint did not appear')
+  click('Change')
+  const noneOption = [...document.querySelectorAll('.picker button')].find(node => node.textContent.includes('None'))
+  assert(noneOption, 'Exit node picker missing None option')
+  noneOption.click()
+  await wait(() => document.querySelector('.notice')?.textContent === 'Exit node cleared', 'Clearing unavailable exit node failed')
+  status = { ...status, Peer: { ...savedPeers, a: { ...savedPeers.a, ExitNode: false } } }
+  document.dispatchEvent(new Event('visibilitychange'))
+  await wait(() => document.querySelector('.summary')?.textContent.replace(/\s+/g, ' ').includes('1of 2devices online'), 'Peers did not restore')
+
+  // Run as exit node (with rollback + approval + external off).
+  const exitSwitch = switchByLabel('Run as exit node')
   assert(exitSwitch && !exitSwitch.disabled && !exitSwitch.selected, 'Exit node switch should be enabled and off when connected')
   failExitNode = true
   exitSwitch.click()
@@ -104,19 +150,33 @@ try {
   assert(!exitSwitch.selected, 'Failed exit-node toggle should keep the switch off')
   failExitNode = false
   exitSwitch.click()
-  await wait(() => exitSwitch.selected && document.querySelector('.setting-hint')?.textContent.includes('Approve this device'), 'Exit node switch did not enter waiting-for-approval state')
+  await wait(() => exitSwitch.selected && exitSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent.includes('Approve this device'), 'Exit node switch did not enter waiting-for-approval state')
   status = { ...status, Self: { ...status.Self, ExitNodeOption: true } }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => document.querySelector('.setting-hint')?.textContent.includes('Active'), 'Approved exit node did not show Active state')
-  advertiseExitNode = false
+  await wait(() => exitSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent.includes('Active'), 'Approved exit node did not show Active state')
+  prefs = { ...prefs, AdvertiseRoutes: [] }
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => !exitSwitch.selected, 'External exit-node change did not turn the switch off')
   exitSwitch.click()
-  await wait(() => exitSwitch.selected && document.querySelector('.setting-hint')?.textContent.includes('Active'), 'Exit node switch did not re-enable after external off')
+  await wait(() => exitSwitch.selected && exitSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent.includes('Active'), 'Exit node switch did not re-enable after external off')
   exitSwitch.click()
-  await wait(() => !advertiseExitNode && !exitSwitch.selected && document.querySelector('.notice')?.textContent === 'Exit node disabled', 'Exit node did not turn off')
+  await wait(() => prefs.AdvertiseRoutes.length === 0 && !exitSwitch.selected && document.querySelector('.notice')?.textContent === 'Exit node disabled', 'Exit node did not turn off')
   status = { ...status, Self: { ...status.Self, ExitNodeOption: false } }
-  const sshSwitch = document.querySelectorAll('.setting md-switch')[1]
+
+  // Accept subnet routes, Shields up, Tailscale SSH, Keep awake.
+  const routesSwitch = switchByLabel('Accept subnet routes')
+  routesSwitch.click()
+  await wait(() => prefs.RouteAll && routesSwitch.selected, 'Accept subnet routes did not turn on')
+  routesSwitch.click()
+  await wait(() => !prefs.RouteAll && !routesSwitch.selected, 'Accept subnet routes did not turn off')
+
+  const shieldsSwitch = switchByLabel('Shields up')
+  shieldsSwitch.click()
+  await wait(() => prefs.ShieldsUp && shieldsSwitch.selected, 'Shields up did not turn on')
+  shieldsSwitch.click()
+  await wait(() => !prefs.ShieldsUp && !shieldsSwitch.selected, 'Shields up did not turn off')
+
+  const sshSwitch = switchByLabel('Tailscale SSH')
   assert(sshSwitch && !sshSwitch.disabled && !sshSwitch.selected, 'SSH switch should be enabled and off when connected')
   failSSH = true
   sshSwitch.click()
@@ -124,15 +184,17 @@ try {
   assert(!sshSwitch.selected, 'Failed SSH toggle should keep the switch off')
   failSSH = false
   sshSwitch.click()
-  await wait(() => sshSwitch.selected && document.querySelectorAll('.setting-hint')[1]?.textContent === 'ssh root@pixel', 'SSH switch did not turn on')
+  await wait(() => sshSwitch.selected && sshSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent === 'ssh root@pixel', 'SSH switch did not turn on')
   sshSwitch.click()
-  await wait(() => !sshEnabled && !sshSwitch.selected && document.querySelector('.notice')?.textContent === 'Tailscale SSH disabled', 'SSH switch did not turn off')
-  const awakeSwitch = document.querySelectorAll('.setting md-switch')[2]
+  await wait(() => !prefs.RunSSH && !sshSwitch.selected && document.querySelector('.notice')?.textContent === 'Tailscale SSH disabled', 'SSH switch did not turn off')
+
+  const awakeSwitch = switchByLabel('Keep awake')
   assert(awakeSwitch && !awakeSwitch.disabled && !awakeSwitch.selected, 'Keep awake switch should be enabled and off')
   awakeSwitch.click()
   await wait(() => keepAwake && awakeSwitch.selected && document.querySelector('.notice')?.textContent === 'Keep awake enabled', 'Keep awake did not turn on')
   awakeSwitch.click()
   await wait(() => !keepAwake && !awakeSwitch.selected && document.querySelector('.notice')?.textContent === 'Keep awake disabled', 'Keep awake did not turn off')
+
   click('Devices')
   await wait(() => document.querySelectorAll('.group h3').length === 3, 'Devices are not grouped by online state')
   const groups = [...document.querySelectorAll('.group h3')].map(node => node.textContent)
@@ -161,7 +223,7 @@ try {
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => !document.querySelector('[role=alert]'), 'Recovered log left a stale failure banner')
   document.title = 'WebUI checks passed'
-  document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, rename, exit node, online groups, expand and copy, search, log recovery.'
+  document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, rename, exit nodes, routes, shields, SSH, keep awake, devices, search, log recovery.'
 } catch (error) {
   document.title = 'WebUI checks failed'
   document.querySelector('#result').textContent = `WebUI checks failed: ${error.message} | ${window.commands.slice(-6).join(', ')} | ${document.querySelector('[role=alert]')?.textContent ?? ''}`

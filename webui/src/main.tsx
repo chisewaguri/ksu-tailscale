@@ -6,8 +6,8 @@ import '@material/web/button/filled-tonal-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/progress/circular-progress.js'
 import '@material/web/switch/switch.js'
-import { command, copyText, deviceKind, lastSeen, machineName, openLogin, osLabel, parseBool, parseStatus } from './api'
-import type { Peer, Status } from './api'
+import { command, copyText, deviceKind, emptyPrefs, lastSeen, machineName, openLogin, osLabel, parseBool, parsePrefs, parseStatus } from './api'
+import type { ControlAction, Peer, Prefs, Status } from './api'
 import './style.css'
 
 type MaterialElement = DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & { disabled?: boolean; indeterminate?: boolean }
@@ -60,6 +60,31 @@ function Address({ ip, label, disabled, onCopy }: { ip: string; label: string; d
   </button>
 }
 
+function SettingSwitch({ label, hint, checked, disabled, onToggle }: { label: string; hint: string; checked: boolean; disabled: boolean; onToggle: (next: boolean) => void }) {
+  const ref = useRef<HTMLElement>(null)
+  useEffect(() => {
+    // md-switch binds the checked attribute, not the property, so keep its inner input synced after clicks.
+    const input = ref.current?.shadowRoot?.querySelector('input')
+    if (input) input.checked = checked
+  }, [checked])
+  function handleChange(event: FormEvent<HTMLElement>) {
+    const control = event.currentTarget as HTMLElement & { selected: boolean }
+    control.selected = checked
+    const input = control.shadowRoot?.querySelector('input')
+    if (input) input.checked = checked
+    onToggle(!checked)
+  }
+  return <div className="setting">
+    <dt>
+      <span className="setting-label">{label}</span>
+      <small className="setting-hint">{hint}</small>
+    </dt>
+    <dd>
+      <md-switch ref={ref} selected={checked} disabled={disabled} aria-label={label} onChange={handleChange} />
+    </dd>
+  </div>
+}
+
 function PeerRow({ peer, busy, open, onToggle, onCopy, state }: { peer: Peer; busy: boolean; open: boolean; onToggle: () => void; onCopy: (value: string, label: string) => void; state?: string }) {
   const name = machineName(peer)
   const ipv4 = peer.TailscaleIPs?.find((ip) => !ip.includes(':'))
@@ -86,11 +111,14 @@ function PeerRow({ peer, busy, open, onToggle, onCopy, state }: { peer: Peer; bu
   </li>
 }
 
+function exitNodeTarget(peer: Peer): string {
+  return peer.TailscaleIPs?.find((ip) => !ip.includes(':')) ?? peer.TailscaleIPs?.[0] ?? machineName(peer)
+}
+
 function App() {
   const [page, setPage] = useState<Page>('overview')
   const [status, setStatus] = useState<Status>()
-  const [advertiseExitNode, setAdvertiseExitNode] = useState(false)
-  const [sshEnabled, setSshEnabled] = useState(false)
+  const [prefs, setPrefs] = useState<Prefs>(emptyPrefs)
   const [keepAwake, setKeepAwake] = useState(false)
   const [log, setLog] = useState<string>()
   const [busy, setBusy] = useState(false)
@@ -101,9 +129,7 @@ function App() {
   const [draftName, setDraftName] = useState('')
   const [openPeer, setOpenPeer] = useState('')
   const renameDialog = useRef<HTMLDialogElement>(null)
-  const exitSwitch = useRef<HTMLElement>(null)
-  const sshSwitch = useRef<HTMLElement>(null)
-  const awakeSwitch = useRef<HTMLElement>(null)
+  const exitNodeDialog = useRef<HTMLDialogElement>(null)
   const locked = useRef(false)
   const polling = useRef<Promise<unknown> | undefined>(undefined)
 
@@ -143,17 +169,11 @@ function App() {
     }
     try {
       if (next.BackendState === 'DaemonStopped') {
-        setAdvertiseExitNode(false)
-        setSshEnabled(false)
+        setPrefs(emptyPrefs)
         setKeepAwake(parseBool(await command('keep-awake')))
       } else {
-        const [exitRaw, sshRaw, awakeRaw] = await Promise.all([
-          command('advertise-exit-node'),
-          command('ssh'),
-          command('keep-awake'),
-        ])
-        setAdvertiseExitNode(parseBool(exitRaw))
-        setSshEnabled(parseBool(sshRaw))
+        const [prefsRaw, awakeRaw] = await Promise.all([command('prefs'), command('keep-awake')])
+        setPrefs(parsePrefs(prefsRaw))
         setKeepAwake(parseBool(awakeRaw))
       }
       if (page === 'log') setLog(await command('log'))
@@ -183,16 +203,6 @@ function App() {
     return () => window.clearTimeout(timeout)
   }, [notice])
 
-  useEffect(() => {
-    // md-switch binds the checked attribute, not the property, so keep its inner input synced after clicks.
-    const exitInput = exitSwitch.current?.shadowRoot?.querySelector('input')
-    if (exitInput) exitInput.checked = advertiseExitNode
-    const sshInput = sshSwitch.current?.shadowRoot?.querySelector('input')
-    if (sshInput) sshInput.checked = sshEnabled
-    const awakeInput = awakeSwitch.current?.shadowRoot?.querySelector('input')
-    if (awakeInput) awakeInput.checked = keepAwake
-  }, [advertiseExitNode, sshEnabled, keepAwake, status?.BackendState, page])
-
   const problem = error || refreshError
   const state = status?.BackendState
   const running = state === 'Running'
@@ -209,20 +219,35 @@ function App() {
   const allPeers = Object.values(status?.Peer ?? {})
   const total = allPeers.length
   const onlineCount = allPeers.filter((peer) => peer.Online).length
-  const usingExitNode = allPeers.some((peer) => peer.ExitNode)
-  const exitNodeActive = advertiseExitNode && Boolean(self?.ExitNodeOption)
+  const activeExitNode = allPeers.find((peer) => peer.ExitNode)
+  const usingExitNode = Boolean(activeExitNode) || prefs.exitNodeConfigured
+  const exitNodePeers = allPeers
+    .filter((peer) => peer.ExitNodeOption)
+    .sort((a, b) => Number(Boolean(b.Online)) - Number(Boolean(a.Online)) || machineName(a).localeCompare(machineName(b)))
+  const exitNodeActive = prefs.advertiseExitNode && Boolean(self?.ExitNodeOption)
+  const useExitNodeHint = !running
+    ? 'Connect to choose an exit node'
+    : prefs.advertiseExitNode
+      ? 'Turn off "Run as exit node" first'
+      : activeExitNode
+        ? `Using ${machineName(activeExitNode)}`
+        : prefs.exitNodeConfigured
+          ? 'Using unavailable exit node'
+          : exitNodePeers.length === 0
+            ? 'No exit nodes available on your tailnet'
+            : 'Route this phone’s internet through another device'
   const exitNodeHint = !running
     ? 'Connect to share this device’s internet'
-    : usingExitNode && !advertiseExitNode
+    : usingExitNode && !prefs.advertiseExitNode
       ? 'Turn off your current exit node first'
       : exitNodeActive
         ? 'Active · other devices can route through this phone'
-        : advertiseExitNode
+        : prefs.advertiseExitNode
           ? 'Approve this device in the Tailscale admin console'
           : 'Route other tailnet devices through this phone'
   const sshHint = !running
     ? 'Connect to enable Tailscale SSH'
-    : sshEnabled
+    : prefs.ssh
       ? (selfName ? `ssh root@${selfName}` : 'Active on port 22')
       : 'Let tailnet devices open a shell on port 22'
   const needle = query.trim().toLowerCase()
@@ -282,45 +307,25 @@ function App() {
     })
   }
 
-  function toggleExitNode(event: FormEvent<HTMLElement>) {
-    const control = event.currentTarget as HTMLElement & { selected: boolean }
-    const want = !advertiseExitNode
-    control.selected = advertiseExitNode
-    const input = control.shadowRoot?.querySelector('input')
-    if (input) input.checked = advertiseExitNode
+  function toggleSetting(name: ControlAction, want: boolean, onNotice: string, offNotice: string) {
     void run(async () => {
-      await command('advertise-exit-node', want ? 'on' : 'off')
+      await command(name, want ? 'on' : 'off')
       const next = await refresh()
       if (!next) return
-      setNotice(want ? (next.Self?.ExitNodeOption ? 'Exit node enabled' : 'Exit node advertised · approve in admin console') : 'Exit node disabled')
+      if (name === 'advertise-exit-node' && want) {
+        setNotice(next.Self?.ExitNodeOption ? onNotice : 'Exit node advertised · approve in admin console')
+      } else {
+        setNotice(want ? onNotice : offNotice)
+      }
     })
   }
 
-  function toggleSSH(event: FormEvent<HTMLElement>) {
-    const control = event.currentTarget as HTMLElement & { selected: boolean }
-    const want = !sshEnabled
-    control.selected = sshEnabled
-    const input = control.shadowRoot?.querySelector('input')
-    if (input) input.checked = sshEnabled
+  function selectExitNode(peer?: Peer) {
+    exitNodeDialog.current?.close()
     void run(async () => {
-      await command('ssh', want ? 'on' : 'off')
-      const next = await refresh()
-      if (!next) return
-      setNotice(want ? 'Tailscale SSH enabled' : 'Tailscale SSH disabled')
-    })
-  }
-
-  function toggleKeepAwake(event: FormEvent<HTMLElement>) {
-    const control = event.currentTarget as HTMLElement & { selected: boolean }
-    const want = !keepAwake
-    control.selected = keepAwake
-    const input = control.shadowRoot?.querySelector('input')
-    if (input) input.checked = keepAwake
-    void run(async () => {
-      await command('keep-awake', want ? 'on' : 'off')
-      const next = await refresh()
-      if (!next) return
-      setNotice(want ? 'Keep awake enabled' : 'Keep awake disabled')
+      await command('exit-node', peer ? exitNodeTarget(peer) : '')
+      await refresh()
+      setNotice(peer ? `Using ${machineName(peer)} as exit node` : 'Exit node cleared')
     })
   }
 
@@ -367,49 +372,60 @@ function App() {
           <dl className="details">
             {!stopped && <div className="setting">
               <dt>
-                <span className="setting-label">Run as exit node</span>
-                <small className="setting-hint">{exitNodeHint}</small>
+                <span className="setting-label">Exit node</span>
+                <small className="setting-hint">{useExitNodeHint}</small>
               </dt>
               <dd>
-                <md-switch
-                  ref={exitSwitch}
-                  selected={advertiseExitNode}
-                  disabled={busy || !running || (usingExitNode && !advertiseExitNode)}
-                  aria-label="Run as exit node"
-                  onChange={toggleExitNode}
-                />
+                <md-text-button
+                  disabled={busy || !running || prefs.advertiseExitNode || (!usingExitNode && exitNodePeers.length === 0)}
+                  onClick={() => exitNodeDialog.current?.showModal()}
+                >
+                  {usingExitNode ? 'Change' : 'Choose'}
+                </md-text-button>
               </dd>
             </div>}
-            {!stopped && <div className="setting">
-              <dt>
-                <span className="setting-label">Tailscale SSH</span>
-                <small className="setting-hint">{sshHint}</small>
-              </dt>
-              <dd>
-                <md-switch
-                  ref={sshSwitch}
-                  selected={sshEnabled}
-                  disabled={busy || !running}
-                  aria-label="Tailscale SSH"
-                  onChange={toggleSSH}
-                />
-              </dd>
-            </div>}
-            <div className="setting">
-              <dt>
-                <span className="setting-label">Keep awake</span>
-                <small className="setting-hint">{keepAwake ? 'Holding a wakelock while running · uses more battery' : 'Prevent sleep for exit node, SSH, or Serve · uses more battery'}</small>
-              </dt>
-              <dd>
-                <md-switch
-                  ref={awakeSwitch}
-                  selected={keepAwake}
-                  disabled={busy || !status}
-                  aria-label="Keep awake"
-                  onChange={toggleKeepAwake}
-                />
-              </dd>
-            </div>
+            {!stopped && (usingExitNode || prefs.exitNodeAllowLan) && <SettingSwitch
+              label="Allow local network access"
+              hint="Keep Wi-Fi and LAN devices reachable while using an exit node"
+              checked={prefs.exitNodeAllowLan}
+              disabled={busy || !running}
+              onToggle={(want) => toggleSetting('exit-node-allow-lan-access', want, 'Local network access enabled', 'Local network access disabled')}
+            />}
+            {!stopped && <SettingSwitch
+              label="Run as exit node"
+              hint={exitNodeHint}
+              checked={prefs.advertiseExitNode}
+              disabled={busy || !running || (usingExitNode && !prefs.advertiseExitNode)}
+              onToggle={(want) => toggleSetting('advertise-exit-node', want, 'Exit node enabled', 'Exit node disabled')}
+            />}
+            {!stopped && <SettingSwitch
+              label="Accept subnet routes"
+              hint="Reach devices behind other Tailscale routers"
+              checked={prefs.acceptRoutes}
+              disabled={busy || !running}
+              onToggle={(want) => toggleSetting('accept-routes', want, 'Subnet routes enabled', 'Subnet routes disabled')}
+            />}
+            {!stopped && <SettingSwitch
+              label="Shields up"
+              hint="Block incoming connections from your tailnet"
+              checked={prefs.shieldsUp}
+              disabled={busy || !running}
+              onToggle={(want) => toggleSetting('shields-up', want, 'Shields up enabled', 'Shields up disabled')}
+            />}
+            {!stopped && <SettingSwitch
+              label="Tailscale SSH"
+              hint={sshHint}
+              checked={prefs.ssh}
+              disabled={busy || !running}
+              onToggle={(want) => toggleSetting('ssh', want, 'Tailscale SSH enabled', 'Tailscale SSH disabled')}
+            />}
+            <SettingSwitch
+              label="Keep awake"
+              hint={keepAwake ? 'Holding a wakelock while running · uses more battery' : 'Prevent sleep for exit node, SSH, or Serve · uses more battery'}
+              checked={keepAwake}
+              disabled={busy || !status}
+              onToggle={(want) => toggleSetting('keep-awake', want, 'Keep awake enabled', 'Keep awake disabled')}
+            />
             <div><dt>Version</dt><dd>{status?.Version?.split('-')[0] ?? '–'}</dd></div>
             <div><dt>Background service</dt><dd><md-text-button disabled={busy || !status} onClick={() => action(stopped ? 'start' : 'stop')}>{stopped ? 'Start' : 'Stop'}</md-text-button></dd></div>
           </dl>
@@ -443,6 +459,32 @@ function App() {
         <div className="dialog-actions">
           <md-text-button onClick={() => renameDialog.current?.close()}>Cancel</md-text-button>
           <md-filled-tonal-button disabled={!draftName.trim()} onClick={rename}>Save</md-filled-tonal-button>
+        </div>
+      </dialog>
+
+      <dialog ref={exitNodeDialog} aria-labelledby="exit-node-heading">
+        <h2 id="exit-node-heading">Exit node</h2>
+        <p>Route this phone’s internet traffic through another device.</p>
+        <ul className="picker">
+          <li>
+            <button type="button" aria-pressed={!usingExitNode} onClick={() => selectExitNode()}>
+              <span>None</span>
+              {!usingExitNode && <small>Active</small>}
+            </button>
+          </li>
+          {exitNodePeers.map((peer) => {
+            const name = machineName(peer)
+            const active = Boolean(peer.ExitNode)
+            return <li key={exitNodeTarget(peer)}>
+              <button type="button" aria-pressed={active} onClick={() => selectExitNode(peer)}>
+                <span>{name}</span>
+                <small>{active ? 'Active' : peer.Online ? 'Online' : 'Offline'}</small>
+              </button>
+            </li>
+          })}
+        </ul>
+        <div className="dialog-actions">
+          <md-text-button onClick={() => exitNodeDialog.current?.close()}>Close</md-text-button>
         </div>
       </dialog>
 

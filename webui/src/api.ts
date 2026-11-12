@@ -23,7 +23,40 @@ export interface Status {
   Health?: string[]
 }
 
-export type ControlAction = 'status' | 'start' | 'stop' | 'connect' | 'disconnect' | 'log' | 'rename' | 'advertise-exit-node' | 'ssh' | 'keep-awake'
+export type ControlAction =
+  | 'status'
+  | 'prefs'
+  | 'start'
+  | 'stop'
+  | 'connect'
+  | 'disconnect'
+  | 'log'
+  | 'rename'
+  | 'exit-node'
+  | 'advertise-exit-node'
+  | 'exit-node-allow-lan-access'
+  | 'accept-routes'
+  | 'shields-up'
+  | 'ssh'
+  | 'keep-awake'
+
+export interface Prefs {
+  advertiseExitNode: boolean
+  exitNodeConfigured: boolean
+  exitNodeAllowLan: boolean
+  acceptRoutes: boolean
+  shieldsUp: boolean
+  ssh: boolean
+}
+
+export const emptyPrefs: Prefs = {
+  advertiseExitNode: false,
+  exitNodeConfigured: false,
+  exitNodeAllowLan: false,
+  acceptRoutes: false,
+  shieldsUp: false,
+  ssh: false,
+}
 
 export async function command(action: ControlAction, ...args: string[]): Promise<string> {
   if (!isKsuWebui()) throw new Error('Open this WebUI in KernelSU or APatch Manager.')
@@ -46,6 +79,24 @@ export function parseBool(output: string): boolean {
   if (value === 'true') return true
   if (value === 'false') return false
   throw new Error('Tailscale returned an invalid setting.')
+}
+
+export function parsePrefs(output: string): Prefs {
+  const value: unknown = JSON.parse(output)
+  if (!value || typeof value !== 'object') throw new Error('Tailscale returned invalid preferences.')
+  const prefs = value as Record<string, unknown>
+  const routes = Array.isArray(prefs.AdvertiseRoutes) ? prefs.AdvertiseRoutes : []
+  return {
+    advertiseExitNode: routes.some((route) => route === '0.0.0.0/0' || route === '::/0'),
+    exitNodeConfigured: Boolean(
+      (typeof prefs.ExitNodeID === 'string' && prefs.ExitNodeID) ||
+      (typeof prefs.ExitNodeIP === 'string' && prefs.ExitNodeIP),
+    ),
+    exitNodeAllowLan: Boolean(prefs.ExitNodeAllowLANAccess),
+    acceptRoutes: Boolean(prefs.RouteAll),
+    shieldsUp: Boolean(prefs.ShieldsUp),
+    ssh: Boolean(prefs.RunSSH),
+  }
 }
 
 export function parseStatus(output: string): Status {

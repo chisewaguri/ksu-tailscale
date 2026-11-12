@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { authURL, command, copyText, lastSeen, machineName, openLogin, parseBool, parseStatus, shellQuote } from '../src/api.ts'
+import { authURL, command, copyText, lastSeen, machineName, openLogin, parseBool, parsePrefs, parseStatus, shellQuote } from '../src/api.ts'
 
 test('bridge errors, status parsing, and sign-in quoting', async () => {
   globalThis.window = globalThis
@@ -15,6 +15,22 @@ test('bridge errors, status parsing, and sign-in quoting', async () => {
   assert.equal(parseBool('true\n'), true)
   assert.equal(parseBool('false\n'), false)
   assert.throws(() => parseBool('maybe'), /invalid setting/)
+  assert.deepEqual(parsePrefs('{"AdvertiseRoutes":["0.0.0.0/0"],"ExitNodeID":"n123","ExitNodeAllowLANAccess":true,"RouteAll":true,"ShieldsUp":true,"RunSSH":true}'), {
+    advertiseExitNode: true,
+    exitNodeConfigured: true,
+    exitNodeAllowLan: true,
+    acceptRoutes: true,
+    shieldsUp: true,
+    ssh: true,
+  })
+  assert.deepEqual(parsePrefs('{}'), {
+    advertiseExitNode: false,
+    exitNodeConfigured: false,
+    exitNodeAllowLan: false,
+    acceptRoutes: false,
+    shieldsUp: false,
+    ssh: false,
+  })
   assert.throws(() => parseStatus('{"BackendState":"Running","Health":[{}]}'), /invalid status/)
   assert.throws(() => authURL('javascript:alert(1)'), /Invalid sign-in/)
   assert.throws(() => authURL('https://user:password@example.com/'), /Invalid sign-in/)
@@ -35,6 +51,8 @@ test('bridge errors, status parsing, and sign-in quoting', async () => {
   assert.ok(invoked.endsWith(" ssh 'on'"))
   await command('keep-awake', 'on')
   assert.ok(invoked.endsWith(" keep-awake 'on'"))
+  await command('exit-node', '100.64.0.8')
+  assert.ok(invoked.endsWith(" exit-node '100.64.0.8'"))
   await openLogin("https://login.tailscale.com/a/test?name=a'b")
   assert.ok(invoked.endsWith(shellQuote(authURL("https://login.tailscale.com/a/test?name=a'b"))))
   delete globalThis.ksu

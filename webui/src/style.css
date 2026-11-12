@@ -191,6 +191,11 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 dialog h2 { font-size: 24px; font-weight: 400; line-height: 32px; }
 dialog p { margin: 8px 0 20px; font-size: 14px; color: var(--md-sys-color-on-surface-variant); }
 dialog .search { background: var(--md-sys-color-surface-container-highest); }
+.picker { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.picker button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 48px; padding: 8px 14px; border: 0; border-radius: 12px; background: transparent; color: var(--md-sys-color-on-surface); text-align: left; cursor: pointer; }
+.picker button[aria-pressed='true'] { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.picker button small { color: var(--md-sys-color-on-surface-variant); font-size: 12px; flex-shrink: 0; }
+.picker button[aria-pressed='true'] small { color: inherit; opacity: .8; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 
 .notice:not(:empty) { position: fixed; z-index: 3; bottom: calc(100px + var(--window-inset-bottom, env(safe-area-inset-bottom, 0px))); left: 16px; right: 16px; max-width: 600px; margin: auto; padding: 14px 20px; border-radius: 8px; background: var(--md-sys-color-inverse-surface); color: var(--md-sys-color-inverse-on-surface); }

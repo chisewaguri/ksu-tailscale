@@ -7,8 +7,6 @@ WAKELOCK=ksu_tailscale
 WAKELOCK_NS=90000000000
 WAKE_LOCK_FILE=${TS_WAKE_LOCK_FILE:-/sys/power/wake_lock}
 WAKE_UNLOCK_FILE=${TS_WAKE_UNLOCK_FILE:-/sys/power/wake_unlock}
-WAKE_LOCK_FILE=${TS_WAKE_LOCK_FILE:-/sys/power/wake_lock}
-WAKE_UNLOCK_FILE=${TS_WAKE_UNLOCK_FILE:-/sys/power/wake_unlock}
 export HOME=$TS
 export TS_LOGS_DIR=$TS
 export PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/system/bin:$PATH"
@@ -24,7 +22,7 @@ fi
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 wakelock_acquire() {
-    [ -w "$WAKE_LOCK_FILE" ] && printf '%s\n' "$WAKELOCK" > "$WAKE_LOCK_FILE" 2>/dev/null || true
+    [ -w "$WAKE_LOCK_FILE" ] && printf '%s %s\n' "$WAKELOCK" "$WAKELOCK_NS" > "$WAKE_LOCK_FILE" 2>/dev/null
 }
 wakelock_release() {
     [ -w "$WAKE_UNLOCK_FILE" ] && printf '%s\n' "$WAKELOCK" > "$WAKE_UNLOCK_FILE" 2>/dev/null || true
@@ -108,6 +106,17 @@ stop() {
     rm -f "$PIDFILE"
 }
 
+set_bool() {
+    flag=$1; val_arg=$2
+    case "$val_arg" in
+        on) val=true ;;
+        off) val=false ;;
+        *) fail "Usage: $0 $flag [on|off]" ;;
+    esac
+    running || fail "Start the daemon first"
+    "$TS/bin/tailscale" set "--$flag=$val"
+}
+
 case "$1" in
     status)
         if running; then
@@ -116,21 +125,28 @@ case "$1" in
         printf '{"BackendState":"DaemonStopped"}\n'
         exit 0
         ;;
-    advertise-exit-node)
+    prefs)
+        if running; then
+            exec "$TS/bin/tailscale" debug localapi GET /localapi/v0/prefs
+        fi
+        printf '{}\n'
+        exit 0
+        ;;
+    advertise-exit-node|ssh|exit-node-allow-lan-access|accept-routes|shields-up)
         if [ $# -eq 1 ]; then
             if running; then
-                exec "$TS/bin/tailscale" get advertise-exit-node
+                exec "$TS/bin/tailscale" get "$1"
             fi
             printf 'false\n'
             exit 0
         fi
         ;;
-    ssh)
+    exit-node)
         if [ $# -eq 1 ]; then
             if running; then
-                exec "$TS/bin/tailscale" get ssh
+                exec "$TS/bin/tailscale" get exit-node
             fi
-            printf 'false\n'
+            printf '\n'
             exit 0
         fi
         ;;
@@ -146,7 +162,7 @@ case "$1" in
         ;;
     log) [ ! -f "$TS/tailscaled.log" ] || tail -n 100 "$TS/tailscaled.log"; exit 0 ;;
     start|stop|connect|disconnect|rename) ;;
-    *) fail "Usage: $0 start|stop|status|connect|disconnect|log|rename NAME|advertise-exit-node [on|off]|ssh [on|off]|keep-awake [on|off]" ;;
+    *) fail "Usage: $0 start|stop|status|prefs|connect|disconnect|log|rename NAME|exit-node [NODE]|advertise-exit-node|exit-node-allow-lan-access|accept-routes|shields-up|ssh|keep-awake [on|off]" ;;
 esac
 mkdir -p "$TS" || fail "Could not create state directory"
 chmod 700 "$TS"
@@ -181,31 +197,23 @@ case "$1" in
         [ -n "$2" ] || fail "Enter a device name"
         running || fail "Start the daemon first"
         "$TS/bin/tailscale" set --hostname="$2" ;;
-    advertise-exit-node)
-        [ $# -eq 2 ] || fail "Usage: $0 advertise-exit-node [on|off]"
-        case "$2" in
-            on) val=true ;;
-            off) val=false ;;
-            *) fail "Usage: $0 advertise-exit-node [on|off]" ;;
-        esac
+    advertise-exit-node|ssh|exit-node-allow-lan-access|accept-routes|shields-up)
+        [ $# -eq 2 ] || fail "Usage: $0 $1 [on|off]"
+        set_bool "$1" "$2" ;;
+    exit-node)
+        [ $# -eq 2 ] || fail "Usage: $0 exit-node [NODE]"
         running || fail "Start the daemon first"
-        "$TS/bin/tailscale" set --advertise-exit-node="$val" ;;
-    ssh)
-        [ $# -eq 2 ] || fail "Usage: $0 ssh [on|off]"
-        case "$2" in
-            on) val=true ;;
-            off) val=false ;;
-            *) fail "Usage: $0 ssh [on|off]" ;;
-        esac
-        running || fail "Start the daemon first"
-        "$TS/bin/tailscale" set --ssh="$val" ;;
+        "$TS/bin/tailscale" set --exit-node="$2" ;;
     keep-awake)
         [ $# -eq 2 ] || fail "Usage: $0 keep-awake [on|off]"
         case "$2" in
             on)
                 [ -w "$WAKE_LOCK_FILE" ] || fail "Kernel wakelock is unavailable"
+                wakelock_acquire || fail "Could not acquire kernel wakelock"
+                if ! running; then
+                    wakelock_release
+                fi
                 : > "$KEEP_AWAKE" || fail "Could not save keep-awake setting"
-                if running; then wakelock_acquire; fi
                 ;;
             off)
                 rm -f "$KEEP_AWAKE"
