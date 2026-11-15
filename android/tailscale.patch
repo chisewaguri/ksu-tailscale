@@ -123,6 +123,52 @@ index eb19418..c252aa2 100644
 +	if p, ok := androidDefaultPath(); ok {
 +		return p
 +	}
+diff --git a/tsconst/linuxfw.go b/tsconst/linuxfw.go
+index 3a7a4cf..4f6410e 100644
+--- a/tsconst/linuxfw.go
++++ b/tsconst/linuxfw.go
+@@ -31,2 +31,2 @@
+-	LinuxFwmarkMask    = "0xff0000"
+-	LinuxFwmarkMaskNum = 0xff0000
++	LinuxFwmarkMask    = "0xf000000"
++	LinuxFwmarkMaskNum = 0xf000000
+@@ -36,2 +36,2 @@
+-	LinuxSubnetRouteMark    = "0x40000"
+-	LinuxSubnetRouteMarkNum = 0x40000
++	LinuxSubnetRouteMark    = "0x4000000"
++	LinuxSubnetRouteMarkNum = 0x4000000
+@@ -41,2 +41,2 @@
+-	LinuxBypassMark    = "0x80000"
+-	LinuxBypassMarkNum = 0x80000
++	LinuxBypassMark    = "0x8000000"
++	LinuxBypassMarkNum = 0x8000000
+diff --git a/util/linuxfw/iptables_runner.go b/util/linuxfw/iptables_runner.go
+index ad983fb..5eeff57 100644
+--- a/util/linuxfw/iptables_runner.go
++++ b/util/linuxfw/iptables_runner.go
+@@ -551 +551 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+-				strings.Contains(rule, "ctmask 0xff0000") {
++				strings.Contains(rule, "ctmask "+fwmarkMask) {
+diff --git a/util/linuxfw/iptables_runner_test.go b/util/linuxfw/iptables_runner_test.go
+index f310800..429122a 100644
+--- a/util/linuxfw/iptables_runner_test.go
++++ b/util/linuxfw/iptables_runner_test.go
+@@ -371 +371 @@ func TestAddAndDelConnmarkSaveRule(t *testing.T) {
+-		"!", "--mark", "0x0/0xff0000",
++		"!", "--mark", "0x0/" + tsconst.LinuxFwmarkMask,
+@@ -374,2 +374,2 @@ func TestAddAndDelConnmarkSaveRule(t *testing.T) {
+-		"--nfmask", "0xff0000",
+-		"--ctmask", "0xff0000",
++		"--nfmask", tsconst.LinuxFwmarkMask,
++		"--ctmask", tsconst.LinuxFwmarkMask,
+@@ -382 +382 @@ func TestAddAndDelConnmarkSaveRule(t *testing.T) {
+-		"!", "--mark", "0x0/0xff0000",
++		"!", "--mark", "0x0/" + tsconst.LinuxFwmarkMask,
+@@ -385,2 +385,2 @@ func TestAddAndDelConnmarkSaveRule(t *testing.T) {
+-		"--nfmask", "0xff0000",
+-		"--ctmask", "0xff0000",
++		"--nfmask", tsconst.LinuxFwmarkMask,
++		"--ctmask", tsconst.LinuxFwmarkMask,
 diff --git a/util/osuser/group_ids.go b/util/osuser/group_ids.go
 index 34d15c9..14f8fb7 100644
 --- a/util/osuser/group_ids.go

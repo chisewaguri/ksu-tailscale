@@ -22,13 +22,14 @@ dns_dst="$SOURCE/net/dns/resolver"
 td_dst="$SOURCE/feature/taildrop"
 user_dst="$SOURCE/util/osuser"
 ssh_dst="$SOURCE/ssh/tailssh"
-printf '{"Replace":{"%s/peerhosts.go":"%s/android/peerhosts.go","%s/peerhosts_stub.go":"%s/android/peerhosts_stub.go","%s/peerhosts_test.go":"%s/android/peerhosts_test.go","%s/android_exitnode_test.go":"%s/android/exitnode_dns_test.go","%s/android_taildrop.go":"%s/android/taildrop.go","%s/android_taildrop_test.go":"%s/android/taildrop_test.go","%s/android_osuser.go":"%s/android/ssh_osuser.go","%s/android_osuser_test.go":"%s/android/ssh_osuser_test.go","%s/android_tailssh.go":"%s/android/ssh_tailssh.go","%s/android_tailssh_test.go":"%s/android/ssh_tailssh_test.go"}}\n' \
-    "$dst" "$PWD" "$dst" "$PWD" "$dst" "$PWD" "$dns_dst" "$PWD" "$td_dst" "$PWD" "$td_dst" "$PWD" "$user_dst" "$PWD" "$user_dst" "$PWD" "$ssh_dst" "$PWD" "$ssh_dst" "$PWD" > build/overlay.json
-(cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidHosts' ./ipn/ipnlocal)
+printf '{"Replace":{"%s/peerhosts.go":"%s/android/peerhosts.go","%s/peerhosts_stub.go":"%s/android/peerhosts_stub.go","%s/peerhosts_test.go":"%s/android/peerhosts_test.go","%s/android_wakelock.go":"%s/android/wakelock.go","%s/android_wakelock_test.go":"%s/android/wakelock_test.go","%s/android_exitnode_test.go":"%s/android/exitnode_dns_test.go","%s/android_taildrop.go":"%s/android/taildrop.go","%s/android_taildrop_test.go":"%s/android/taildrop_test.go","%s/android_osuser.go":"%s/android/ssh_osuser.go","%s/android_osuser_test.go":"%s/android/ssh_osuser_test.go","%s/android_tailssh.go":"%s/android/ssh_tailssh.go","%s/android_tailssh_test.go":"%s/android/ssh_tailssh_test.go"}}\n' \
+    "$dst" "$PWD" "$dst" "$PWD" "$dst" "$PWD" "$dst" "$PWD" "$dst" "$PWD" "$dns_dst" "$PWD" "$td_dst" "$PWD" "$td_dst" "$PWD" "$user_dst" "$PWD" "$user_dst" "$PWD" "$ssh_dst" "$PWD" "$ssh_dst" "$PWD" > build/overlay.json
+(cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroid(Hosts|Wakelock)' ./ipn/ipnlocal)
 (cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidExitNode' ./net/dns/resolver)
 (cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidTaildrop' ./feature/taildrop)
 (cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidSSH' ./util/osuser)
 (cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroidTailssh' ./ssh/tailssh)
+(cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAddAndDelConnmarkSaveRule' ./util/linuxfw)
 
 # Linux builds include the kernel router and upstream's Android DNS and CA-root fallbacks.
 for arch in arm arm64; do
