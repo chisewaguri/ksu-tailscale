@@ -38,27 +38,24 @@ running() {
     esac
 }
 
-# Join init's mount namespace for /storage/emulated/0 and isolate /dev/pts so
-# Taildrop and Tailscale SSH work at boot even without ksu-ssh installed.
+# Boot services cannot see /storage/emulated/0, so join init's mount namespace
+# for Taildrop. Apps can list the shared /dev/pts and spot a root SSH terminal,
+# so tailscaled only opens terminals when TS_ANDROID_PRIVATE_DEVPTS=1. If the
+# private mount fails, tailscaled still starts, so the connection stays up.
 launch_daemon() {
     trap '' HUP
-    DEVPTS=/data/adb/ssh/usr/libexec/ssh-core/sshd-private-devpts
-    [ -x "$DEVPTS" ] && exec "$DEVPTS" "$@"
-    if [ -x "$BB" ]; then
-        ns_ok=0
-        "$BB" nsenter -t 1 -m -- true 2>/dev/null && ns_ok=1
-        # BusyBox unshare -m defaults to MS_PRIVATE, which hides storage
-        # mounted after first unlock. Require --propagation slave.
-        devpts_cmd='"$1" mount -t devpts -o nosuid,noexec,newinstance,ptmxmode=0666,mode=0620,gid=2000 devpts /dev/pts'
-        if [ "$ns_ok" -eq 1 ]; then
-            if "$BB" nsenter -t 1 -m -- "$BB" unshare -m --propagation slave -- "$BB" sh -c "$devpts_cmd" _ "$BB" 2>/dev/null; then
-                set -- "$BB" unshare -m --propagation slave -- "$BB" sh -c "$devpts_cmd; shift; exec \"\$@\"" _ "$BB" "$@"
-            fi
-            set -- "$BB" nsenter -t 1 -m -- "$@"
-        elif "$BB" unshare -m --propagation slave -- "$BB" sh -c "$devpts_cmd" _ "$BB" 2>/dev/null; then
-            set -- "$BB" unshare -m --propagation slave -- "$BB" sh -c "$devpts_cmd; shift; exec \"\$@\"" _ "$BB" "$@"
-        fi
+    [ -x "$BB" ] || exec "$@"
+    # A slave copy keeps storage that MediaProvider remounts after boot. BusyBox
+    # unshare defaults to private, which would keep the dead mount.
+    if "$BB" unshare -m --propagation slave -- true 2>/dev/null; then
+        # shellcheck disable=SC2016
+        set -- "$BB" unshare -m --propagation slave -- "$BB" sh -c '
+            "$0" mount -t devpts -o nosuid,noexec,newinstance,ptmxmode=0666,mode=0620,gid=2000 devpts /dev/pts 2>/dev/null &&
+                export TS_ANDROID_PRIVATE_DEVPTS=1
+            exec "$@"' "$BB" "$@"
     fi
+    # Wrapped last so it runs first, and unshare copies init's namespace.
+    "$BB" nsenter -t 1 -m -- true 2>/dev/null && set -- "$BB" nsenter -t 1 -m -- "$@"
     exec "$@"
 }
 

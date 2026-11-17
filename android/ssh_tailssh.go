@@ -6,14 +6,17 @@
 package tailssh
 
 import (
+	"errors"
 	"os"
 	"runtime"
 	"strconv"
 )
 
 const (
-	androidSSHHostKeyDir = "/data/ssh"
-	androidDefaultEnv    = "/system/bin:/system/xbin:/system/sbin:/data/adb/ssh/bin:/data/adb/ksu/bin:/data/adb/ap/bin"
+	// ctl.sh sets this only after mounting a private /dev/pts instance.
+	androidPrivateDevptsEnv = "TS_ANDROID_PRIVATE_DEVPTS"
+	androidSSHHostKeyDir    = "/data/ssh"
+	androidDefaultEnv       = "/system/bin:/system/xbin:/system/sbin:/data/adb/ssh/bin:/data/adb/ksu/bin:/data/adb/ap/bin"
 )
 
 func init() {
@@ -24,7 +27,13 @@ func init() {
 	}
 }
 
+// forceAndroid lets tests exercise Android-only paths on a desktop host.
+var forceAndroid bool
+
 func isAndroid() bool {
+	if forceAndroid {
+		return true
+	}
 	if runtime.GOOS != "linux" {
 		return false
 	}
@@ -61,4 +70,15 @@ func chownAndroidPTY(tty *os.File, lu *userMeta) {
 		return
 	}
 	_ = tty.Chown(uid, gid)
+}
+
+var errAndroidSharedPTY = errors.New("terminals are disabled because a private /dev/pts is unavailable")
+
+// Apps can list Android's shared /dev/pts and detect root from a root-owned
+// terminal there, so terminals need ctl.sh's private instance.
+func androidPTYAllowed() error {
+	if isAndroid() && os.Getenv(androidPrivateDevptsEnv) != "1" {
+		return errAndroidSharedPTY
+	}
+	return nil
 }

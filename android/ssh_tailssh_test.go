@@ -6,6 +6,7 @@
 package tailssh
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,30 @@ func TestAndroidTailsshConfig(t *testing.T) {
 		}
 		if _, ok := androidDefaultPath(); ok {
 			t.Fatal("androidDefaultPath should be inactive on non-Android hosts")
+		}
+	}
+}
+
+func TestAndroidTailsshSharedPTYRefused(t *testing.T) {
+	forceAndroid = false
+	if !isAndroid() {
+		if err := androidPTYAllowed(); err != nil {
+			t.Fatalf("non-Android hosts must allow terminals: %v", err)
+		}
+	}
+	forceAndroid = true
+	t.Cleanup(func() { forceAndroid = false })
+	for _, tc := range []struct {
+		env  string
+		want error
+	}{
+		{"", errAndroidSharedPTY},
+		{"0", errAndroidSharedPTY},
+		{"1", nil},
+	} {
+		t.Setenv(androidPrivateDevptsEnv, tc.env)
+		if err := androidPTYAllowed(); !errors.Is(err, tc.want) {
+			t.Fatalf("%s=%q: got %v, want %v", androidPrivateDevptsEnv, tc.env, err, tc.want)
 		}
 	}
 }

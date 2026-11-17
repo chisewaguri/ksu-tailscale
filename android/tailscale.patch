@@ -98,14 +98,18 @@ index 3e22a83..6a8d453 100644
 +}
 +
 diff --git a/ssh/tailssh/incubator.go b/ssh/tailssh/incubator.go
-index 69bb81a..5ff915e 100644
+index 69bb81a..f224441 100644
 --- a/ssh/tailssh/incubator.go
 +++ b/ssh/tailssh/incubator.go
 @@ -489,0 +490,3 @@ func shouldAttemptLoginShell(dlogf logger.Logf, ia incubatorArgs) bool {
 +	if isAndroid() {
 +		return false
 +	}
-@@ -1082,0 +1086 @@ func (ss *sshSession) startWithPTY() (ptyFile, tty *os.File, err error) {
+@@ -1002,0 +1006,3 @@ func (ss *sshSession) startWithPTY() (ptyFile, tty *os.File, err error) {
++	if err := androidPTYAllowed(); err != nil {
++		return nil, nil, err
++	}
+@@ -1082,0 +1089 @@ func (ss *sshSession) startWithPTY() (ptyFile, tty *os.File, err error) {
 +	chownAndroidPTY(tty, ss.conn.localUser)
 diff --git a/ssh/tailssh/process_unix.go b/ssh/tailssh/process_unix.go
 index 1a8243a..ea7b32d 100644
