@@ -42,6 +42,7 @@ type Page = 'overview' | 'devices' | 'log'
 
 const states: Record<string, { title: string; tone: Tone; hint?: string }> = {
   Running: { title: 'Connected', tone: 'good' },
+  Unreachable: { title: 'No contact', tone: 'warn', hint: 'Tailscale cannot reach its servers. If you removed this device, disconnect and connect again to sign in.' },
   DaemonStopped: { title: 'Disconnected', tone: 'off' },
   Stopped: { title: 'Disconnected', tone: 'off' },
   NeedsLogin: { title: 'Not signed in', tone: 'warn' },
@@ -208,9 +209,14 @@ function App() {
   const running = state === 'Running'
   const stopped = state === 'DaemonStopped'
   const self = status?.Self
-  const signingIn = state === 'NeedsLogin' && Boolean(status?.AuthURL)
+  // A removed device asks to sign in again while BackendState stays Running.
+  const signingIn = Boolean(status?.AuthURL) && (state === 'NeedsLogin' || state === 'Running')
   const waiting = state === 'Starting' || state === 'NeedsMachineAuth' || state === 'NoState'
-  const known = states[state ?? '']
+  // tailscaled keeps BackendState Running when the control server stops
+  // answering, for example after the device is removed from the tailnet.
+  // Self.Online tracks whether it still has a live map session.
+  const unreachable = running && self?.Online === false
+  const known = signingIn ? states.NeedsLogin : unreachable ? states.Unreachable : states[state ?? '']
   const title = known?.title ?? (status ? String(state) : problem ? 'Unavailable' : 'Checking')
   const tone: Tone = known?.tone ?? 'off'
   const hint = signingIn ? 'Finish signing in in your browser.' : known?.hint
@@ -254,7 +260,7 @@ function App() {
   const matches = (peer: Peer) => !needle || [machineName(peer), peer.HostName, peer.DNSName, peer.OS, osLabel(peer.OS), ...(peer.TailscaleIPs ?? [])]
     .some((value) => value?.toLowerCase().includes(needle))
   // tailscaled is a Linux build, so it reports this phone as linux.
-  const selfPeer = self && { ...self, OS: 'android', Online: running }
+  const selfPeer = self && { ...self, OS: 'android', Online: running && !unreachable }
   const selfMatches = selfPeer ? matches(selfPeer) : false
   const peers = Object.entries(status?.Peer ?? {})
     .filter(([, peer]) => matches(peer))
@@ -353,10 +359,10 @@ function App() {
               <h2 id="device-heading">{selfName || 'This device'}</h2>
               {self && !stopped && <button className="icon-button" disabled={busy} onClick={openRename} aria-label="Rename this device"><Icon d={icons.edit} /></button>}
             </div>
-            {running && self?.DNSName && <p className="fqdn">{self.DNSName.replace(/\.$/, '')}</p>}
+            {running && !signingIn && self?.DNSName && <p className="fqdn">{self.DNSName.replace(/\.$/, '')}</p>}
             {hint && <p className="hint">{hint}</p>}
-            {running && self?.TailscaleIPs?.length ? <div className="addresses">{self.TailscaleIPs.map((ip) => <Address key={ip} ip={ip} label="your" disabled={busy} onCopy={copy} />)}</div> : null}
-            {running
+            {running && !signingIn && self?.TailscaleIPs?.length ? <div className="addresses">{self.TailscaleIPs.map((ip) => <Address key={ip} ip={ip} label="your" disabled={busy} onCopy={copy} />)}</div> : null}
+            {running && !signingIn
               ? <md-filled-tonal-button disabled={busy} onClick={() => action('disconnect')}>Disconnect</md-filled-tonal-button>
               : <md-filled-button disabled={busy || !status || waiting} onClick={connectOrSignIn}>{signingIn ? 'Sign in' : 'Connect'}</md-filled-button>}
           </section>
@@ -436,7 +442,7 @@ function App() {
           {!running && total > 0 && <p className="stale">Not connected. This list may be out of date.</p>}
           {selfMatches && selfPeer && <div className="group">
             <h3>This device</h3>
-            <ul className="peers"><PeerRow peer={selfPeer} state={running ? 'Online' : title} busy={busy} open={openPeer === 'self'} onToggle={() => setOpenPeer(openPeer === 'self' ? '' : 'self')} onCopy={copy} /></ul>
+            <ul className="peers"><PeerRow peer={selfPeer} state={running && !unreachable ? 'Online' : title} busy={busy} open={openPeer === 'self'} onToggle={() => setOpenPeer(openPeer === 'self' ? '' : 'self')} onCopy={copy} /></ul>
           </div>}
           {peers.length
             ? <>{group('Online', onlinePeers)}{group('Offline', offlinePeers)}</>

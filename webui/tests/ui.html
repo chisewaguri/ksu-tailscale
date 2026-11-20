@@ -103,6 +103,21 @@ try {
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => document.querySelector('.hero-state')?.textContent === 'Connected', 'Sign-in status did not update automatically')
   assert(document.querySelector('#device-heading').textContent === 'localhost-0', 'Device name should come from MagicDNS')
+  status = { ...status, Self: { ...status.Self, Online: false } }
+  document.dispatchEvent(new Event('visibilitychange'))
+  await wait(() => document.querySelector('.hero-state')?.textContent === 'No contact', 'A device the server no longer knows still showed Connected')
+  status = { ...status, Self: { ...status.Self, Online: true } }
+  document.dispatchEvent(new Event('visibilitychange'))
+  await wait(() => document.querySelector('.hero-state')?.textContent === 'Connected', 'Contact recovery did not show Connected')
+  const live = status
+  status = { ...status, AuthURL: 'https://login.tailscale.com/a/again', Self: { ...status.Self, Online: false } }
+  document.dispatchEvent(new Event('visibilitychange'))
+  await wait(() => document.querySelector('.hero-state')?.textContent === 'Not signed in', 'A waiting sign-in link while Running was hidden')
+  click('Sign in')
+  await wait(() => signIns === 2, 'Sign in did not open the waiting link')
+  status = live
+  document.dispatchEvent(new Event('visibilitychange'))
+  await wait(() => document.querySelector('.hero-state')?.textContent === 'Connected', 'Finishing sign-in did not show Connected')
   assert(document.querySelector('.summary')?.textContent.replace(/\s+/g, ' ').includes('1of 2devices online'), `Online summary is missing: ${document.querySelector('.summary')?.textContent}`)
   document.querySelector('[aria-label="Rename this device"]').click()
   const nameInput = document.querySelector('dialog input')
@@ -223,7 +238,7 @@ try {
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => !document.querySelector('[role=alert]'), 'Recovered log left a stale failure banner')
   document.title = 'WebUI checks passed'
-  document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, rename, exit nodes, routes, shields, SSH, keep awake, devices, search, log recovery.'
+  document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, no contact, sign in again, rename, exit nodes, routes, shields, SSH, keep awake, devices, search, log recovery.'
 } catch (error) {
   document.title = 'WebUI checks failed'
   document.querySelector('#result').textContent = `WebUI checks failed: ${error.message} | ${window.commands.slice(-6).join(', ')} | ${document.querySelector('[role=alert]')?.textContent ?? ''}`
