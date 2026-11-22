@@ -131,11 +131,13 @@ try {
   await wait(() => !document.querySelector('main')?.getAttribute('aria-busy') || document.querySelector('main')?.getAttribute('aria-busy') === 'false', 'Rename stayed busy')
 
   // Pick a remote exit node, toggle LAN access, then clear exit node.
-  click('Choose')
+  assert(document.querySelector('.exit-hint')?.textContent === 'Off', 'Exit node row should read Off before choosing')
+  document.querySelector('.exit-card').click()
   const desktopOption = [...document.querySelectorAll('.picker button')].find(node => node.textContent.includes('desktop'))
   assert(desktopOption, 'Exit node picker missing desktop peer')
   desktopOption.click()
   await wait(() => document.querySelector('.notice')?.textContent === 'Using desktop as exit node', 'Selecting remote exit node failed')
+  document.querySelector('.exit-card').click()
   const lanSwitch = switchByLabel('Allow local network access')
   assert(lanSwitch && !lanSwitch.disabled && !lanSwitch.selected, 'LAN access switch should appear when using an exit node')
   lanSwitch.click()
@@ -146,8 +148,9 @@ try {
   const savedPeers = status.Peer
   status = { ...status, Peer: {} }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => document.querySelector('.setting-hint')?.textContent === 'Using unavailable exit node', 'Unavailable exit node hint did not appear')
-  click('Change')
+  await wait(() => document.querySelector('.exit-hint')?.textContent === 'Using unavailable exit node', 'Unavailable exit node hint did not appear')
+  assert(!document.querySelector('.exit-card').disabled, 'An unavailable exit node must stay clearable')
+  document.querySelector('.exit-card').click()
   const noneOption = [...document.querySelectorAll('.picker button')].find(node => node.textContent.includes('None'))
   assert(noneOption, 'Exit node picker missing None option')
   noneOption.click()
@@ -156,6 +159,10 @@ try {
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => document.querySelector('.summary')?.textContent.replace(/\s+/g, ' ').includes('1of 2devices online'), 'Peers did not restore')
 
+  document.querySelector('dialog[open] md-text-button')?.click()
+  assert(!document.querySelector('#on-heading'), 'Home should not list anything as turned on yet')
+  document.querySelector('[aria-label="Settings"]').click()
+  await wait(() => switchByLabel('Run as exit node'), 'Settings page did not open')
   // Run as exit node (with rollback + approval + external off).
   const exitSwitch = switchByLabel('Run as exit node')
   assert(exitSwitch && !exitSwitch.disabled && !exitSwitch.selected, 'Exit node switch should be enabled and off when connected')
@@ -200,8 +207,18 @@ try {
   failSSH = false
   sshSwitch.click()
   await wait(() => sshSwitch.selected && sshSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent === 'ssh root@pixel', 'SSH switch did not turn on')
-  sshSwitch.click()
-  await wait(() => !prefs.RunSSH && !sshSwitch.selected && document.querySelector('.notice')?.textContent === 'Tailscale SSH disabled', 'SSH switch did not turn off')
+  // A forgotten SSH server must show on Home, with a switch to turn it off there.
+  document.querySelector('[aria-label="Back"]').click()
+  await wait(() => document.querySelector('#on-heading') && switchByLabel('Tailscale SSH'), 'Home did not show SSH as turned on')
+  switchByLabel('Tailscale SSH').click()
+  await wait(() => !prefs.RunSSH && !document.querySelector('#on-heading'), 'Turning SSH off from Home failed')
+  document.querySelector('[aria-label="Settings"]').click()
+  await wait(() => switchByLabel('Keep awake'), 'Settings page did not reopen')
+  const sshAgain = switchByLabel('Tailscale SSH')
+  sshAgain.click()
+  await wait(() => prefs.RunSSH && sshAgain.selected, 'SSH did not turn back on')
+  sshAgain.click()
+  await wait(() => !prefs.RunSSH && !sshAgain.selected && document.querySelector('.notice')?.textContent === 'Tailscale SSH disabled', 'SSH switch did not turn off')
 
   const awakeSwitch = switchByLabel('Keep awake')
   assert(awakeSwitch && !awakeSwitch.disabled && !awakeSwitch.selected, 'Keep awake switch should be enabled and off')
@@ -238,7 +255,7 @@ try {
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => !document.querySelector('[role=alert]'), 'Recovered log left a stale failure banner')
   document.title = 'WebUI checks passed'
-  document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, no contact, sign in again, rename, exit nodes, routes, shields, SSH, keep awake, devices, search, log recovery.'
+  document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, no contact, sign in again, rename, exit nodes, settings page, turned on list, routes, shields, SSH, keep awake, devices, search, log recovery.'
 } catch (error) {
   document.title = 'WebUI checks failed'
   document.querySelector('#result').textContent = `WebUI checks failed: ${error.message} | ${window.commands.slice(-6).join(', ')} | ${document.querySelector('[role=alert]')?.textContent ?? ''}`

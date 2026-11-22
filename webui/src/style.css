@@ -121,7 +121,7 @@ main { max-width: 640px; margin: auto; padding: 8px 16px calc(120px + var(--wind
 .health { margin: 12px 0 0; padding: 16px 20px 16px 36px; border-radius: 20px; background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); font-size: 14px; }
 
 /* Secondary facts sit flat below the cards so they never compete with them. */
-.details { margin: 32px 0 0; padding: 0 8px; }
+.details { margin: 20px 0 0; padding: 0 8px; }
 .details > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
 .details > div.setting { padding: 12px 0; }
 .details > div:last-child { border-bottom: 0; }
@@ -204,3 +204,26 @@ dialog .search { background: var(--md-sys-color-surface-container-highest); }
   main { padding-left: 12px; padding-right: 12px; }
   .hero-name h2 { font-size: 28px; line-height: 36px; }
 }
+
+/* Exit node gets its own row because picking one is the main thing people change. */
+.exit-card { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 16px; width: 100%; min-height: 72px; margin-top: 16px; padding: 12px 16px; border: 0; border-radius: 28px; text-align: left; background: var(--md-sys-color-surface-container); cursor: pointer; }
+.exit-card:active:not(:disabled) { background: var(--md-sys-color-surface-container-high); }
+.exit-card > svg { width: 24px; height: 24px; color: var(--md-sys-color-on-surface-variant); }
+.exit-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); }
+.exit-icon svg { width: 22px; height: 22px; }
+.exit-card.on .exit-icon { background: var(--good-soft); color: var(--good); }
+.exit-text { display: flex; flex-direction: column; min-width: 0; }
+.exit-text strong { font-size: 16px; font-weight: 500; }
+.exit-hint { font-size: 14px; color: var(--md-sys-color-on-surface-variant); overflow-wrap: anywhere; }
+.exit-card.on .exit-hint { color: var(--good); font-weight: 500; }
+
+.settings-group { margin-top: 28px; }
+.settings-group h2 { margin: 0 0 8px 8px; font-size: 14px; font-weight: 600; color: var(--md-sys-color-on-surface-variant); }
+.settings { margin: 0; padding: 4px 0; border-radius: 28px; background: var(--md-sys-color-surface-container); }
+.settings > .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding: 10px 16px 10px 20px; }
+.settings > .setting + .setting { border-top: 1px solid var(--md-sys-color-outline-variant); }
+.settings-group:first-child { margin-top: 8px; }
+.dialog-settings { margin-top: 16px; background: var(--md-sys-color-surface-container-highest); }
+dialog h2:focus { outline: none; }
+header h1 { flex: 1; }
+header .back { margin-left: -12px; }
