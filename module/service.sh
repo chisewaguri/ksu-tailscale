@@ -22,7 +22,11 @@ else
     [ -s "$TS/hosts" ] || cat /system/etc/hosts > "$TS/hosts"
     chmod 644 "$TS/hosts"
     chcon u:object_r:system_file:s0 "$TS/hosts"
-    mount --bind "$TS/hosts" /system/etc/hosts && target=$TS/hosts
+    if [ "$(cat "$TS/hosts_target" 2>/dev/null)" = "$TS/hosts" ] && grep -q ' /system/etc/hosts ' /proc/self/mountinfo; then
+        target=$TS/hosts
+    elif mount --bind "$TS/hosts" /system/etc/hosts; then
+        target=$TS/hosts
+    fi
 fi
 printf '%s\n' "$target" > "$TS/hosts_target"
 [ -f "$MODDIR/disable" ] || sh "$MODDIR/ctl.sh" start
