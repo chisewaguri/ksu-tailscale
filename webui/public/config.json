@@ -1,0 +1,7 @@
+{
+  "title": "KernelSU Tailscale",
+  "windowResize": false,
+  "exitConfirm": false,
+  "backHandler": true,
+  "backInterceptor": "native"
+}

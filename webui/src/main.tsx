@@ -42,6 +42,8 @@ const icons = {
 
 type Tone = 'good' | 'busy' | 'warn' | 'off'
 type Page = 'overview' | 'devices' | 'settings' | 'log'
+type DialogKind = 'rename' | 'exit-node'
+interface HistoryState { page?: Page; dialog?: DialogKind }
 
 const states: Record<string, { title: string; tone: Tone; hint?: string }> = {
   Running: { title: 'Connected', tone: 'good' },
@@ -64,7 +66,7 @@ function Address({ ip, label, disabled, onCopy }: { ip: string; label: string; d
   </button>
 }
 
-function SettingSwitch({ label, hint, checked, disabled, onToggle }: { label: string; hint: string; checked: boolean; disabled: boolean; onToggle: (next: boolean) => void }) {
+function ControlledSwitch({ label, checked, disabled, onToggle }: { label: string; checked: boolean; disabled: boolean; onToggle: (next: boolean) => void }) {
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
     // md-switch binds the checked attribute, not the property, so keep its inner input synced after clicks.
@@ -78,13 +80,17 @@ function SettingSwitch({ label, hint, checked, disabled, onToggle }: { label: st
     if (input) input.checked = checked
     onToggle(!checked)
   }
+  return <md-switch ref={ref} selected={checked} disabled={disabled} aria-label={label} onChange={handleChange} />
+}
+
+function SettingSwitch({ label, hint, checked, disabled, onToggle }: { label: string; hint: string; checked: boolean; disabled: boolean; onToggle: (next: boolean) => void }) {
   return <div className="setting">
     <dt>
       <span className="setting-label">{label}</span>
       <small className="setting-hint">{hint}</small>
     </dt>
     <dd>
-      <md-switch ref={ref} selected={checked} disabled={disabled} aria-label={label} onChange={handleChange} />
+      <ControlledSwitch label={label} checked={checked} disabled={disabled} onToggle={onToggle} />
     </dd>
   </div>
 }
@@ -126,6 +132,7 @@ function App() {
   const [keepAwake, setKeepAwake] = useState(false)
   const [log, setLog] = useState<string>()
   const [busy, setBusy] = useState(false)
+  const [pendingAction, setPendingAction] = useState<'connect' | 'disconnect' | ''>('')
   const [error, setError] = useState('')
   const [refreshError, setRefreshError] = useState('')
   const [notice, setNotice] = useState('')
@@ -207,6 +214,47 @@ function App() {
     return () => window.clearTimeout(timeout)
   }, [notice])
 
+  // Sync views and dialogs with browser history so Android's back gesture returns
+  // to the previous view or closes an open dialog instead of exiting the WebUI.
+  useEffect(() => {
+    window.history.replaceState({ page: 'overview' } satisfies HistoryState, '')
+    const onPopState = (event: PopStateEvent) => {
+      const next = (event.state ?? { page: 'overview' }) as HistoryState
+      if (next.dialog !== 'rename' && renameDialog.current?.open) renameDialog.current.close()
+      if (next.dialog !== 'exit-node' && exitNodeDialog.current?.open) exitNodeDialog.current.close()
+      setPage(next.page ?? 'overview')
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  function navigate(next: Page) {
+    if (next === page) return
+    if (next === 'overview') {
+      const current = window.history.state as HistoryState | null
+      setPage('overview')
+      if (current?.page && current.page !== 'overview') window.history.back()
+      return
+    }
+    if (page === 'overview') window.history.pushState({ page: next } satisfies HistoryState, '')
+    else window.history.replaceState({ page: next } satisfies HistoryState, '')
+    setPage(next)
+  }
+
+  function openDialog(kind: DialogKind) {
+    const dialog = kind === 'rename' ? renameDialog.current : exitNodeDialog.current
+    if (!dialog || dialog.open) return
+    window.history.pushState({ page, dialog: kind } satisfies HistoryState, '')
+    dialog.showModal()
+  }
+
+  function closeDialog(kind: DialogKind) {
+    const dialog = kind === 'rename' ? renameDialog.current : exitNodeDialog.current
+    if (dialog?.open) dialog.close()
+    const current = window.history.state as HistoryState | null
+    if (current?.dialog === kind) window.history.back()
+  }
+
   const problem = error || refreshError
   const state = status?.BackendState
   const running = state === 'Running'
@@ -220,45 +268,62 @@ function App() {
   // Self.Online tracks whether it still has a live map session.
   const unreachable = running && self?.Online === false
   const known = signingIn ? states.NeedsLogin : unreachable ? states.Unreachable : states[state ?? '']
-  const title = known?.title ?? (status ? String(state) : problem ? 'Unavailable' : 'Checking')
-  const tone: Tone = known?.tone ?? 'off'
+  const title = pendingAction === 'connect'
+    ? 'Connecting…'
+    : pendingAction === 'disconnect'
+      ? 'Disconnecting…'
+      : (known?.title ?? (status ? String(state) : problem ? 'Unavailable' : 'Checking'))
+  const tone: Tone = pendingAction ? 'busy' : (known?.tone ?? 'off')
   const hint = signingIn ? 'Finish signing in in your browser.' : known?.hint
   const selfName = self ? machineName(self) : ''
+  const selfFqdn = self?.DNSName?.replace(/\.$/, '') ?? ''
+  const tailnet = selfFqdn.includes('.') ? selfFqdn.slice(selfFqdn.indexOf('.') + 1) : selfFqdn
 
   const allPeers = Object.values(status?.Peer ?? {})
   const total = allPeers.length
   const onlineCount = allPeers.filter((peer) => peer.Online).length
   const activeExitNode = allPeers.find((peer) => peer.ExitNode)
   const usingExitNode = Boolean(activeExitNode) || prefs.exitNodeConfigured
+  const exitNodeOnline = Boolean(activeExitNode?.Online)
   const exitNodePeers = allPeers
     .filter((peer) => peer.ExitNodeOption)
     .sort((a, b) => Number(Boolean(b.Online)) - Number(Boolean(a.Online)) || machineName(a).localeCompare(machineName(b)))
+  const exitNodeDisabled = busy || !running || prefs.advertiseExitNode || (!usingExitNode && exitNodePeers.length === 0)
   const exitNodeActive = prefs.advertiseExitNode && Boolean(self?.ExitNodeOption)
   const useExitNodeHint = !running
     ? 'Connect to choose one'
     : prefs.advertiseExitNode
-      ? 'Turn off Run as exit node first'
+      ? 'Stop hosting exit node first'
       : activeExitNode
-        ? `Using ${machineName(activeExitNode)}`
+        ? (activeExitNode.Online ? `Using ${machineName(activeExitNode)}` : `${machineName(activeExitNode)} offline`)
         : prefs.exitNodeConfigured
-          ? 'Using unavailable exit node'
+          ? 'Selected exit node unavailable'
           : exitNodePeers.length === 0
             ? 'None on your tailnet'
             : 'Off'
   const exitNodeHint = !running
     ? 'Connect first'
     : usingExitNode && !prefs.advertiseExitNode
-      ? 'Turn off your current exit node first'
+      ? 'Clear exit node first'
       : exitNodeActive
-        ? 'Active. Other devices can route through this phone'
+        ? 'Active'
         : prefs.advertiseExitNode
-          ? 'Approve this device in the Tailscale admin console'
-          : 'Share this phone’s internet with your tailnet'
+          ? 'Approve in admin console'
+          : 'Share this phone’s internet'
   const sshHint = !running
     ? 'Connect first'
     : prefs.ssh
       ? (selfName ? `ssh root@${selfName}` : 'Active on port 22')
-      : 'Let your devices open a shell here'
+      : 'Allow SSH access'
+  const enabledSettings = [
+    prefs.advertiseExitNode && 'Run as exit node',
+    prefs.ssh && 'Tailscale SSH',
+    prefs.acceptRoutes && 'Accept subnet routes',
+    prefs.shieldsUp && 'Shields up',
+    keepAwake && 'Keep awake',
+  ].filter(Boolean) as string[]
+  const enabledLead = enabledSettings.slice(0, 2).join(', ')
+  const enabledExtra = Math.max(0, enabledSettings.length - 2)
   const needle = query.trim().toLowerCase()
   const matches = (peer: Peer) => !needle || [machineName(peer), peer.HostName, peer.DNSName, peer.OS, osLabel(peer.OS), ...(peer.TailscaleIPs ?? [])]
     .some((value) => value?.toLowerCase().includes(needle))
@@ -275,14 +340,19 @@ function App() {
 
   function action(name: 'start' | 'stop' | 'connect' | 'disconnect') {
     void run(async () => {
-      await command(name)
-      const next = await refresh()
-      if (!next) return
-      if (name === 'connect' && next.BackendState === 'NeedsLogin' && next.AuthURL) {
-        await openLogin(next.AuthURL)
-        setNotice('Finish signing in in your browser.')
-      } else {
-        setNotice({ stop: 'Tailscale stopped', start: 'Tailscale started', connect: '', disconnect: 'Disconnected' }[name])
+      if (name === 'connect' || name === 'disconnect') setPendingAction(name)
+      try {
+        await command(name)
+        const next = await refresh()
+        if (!next) return
+        if (name === 'connect' && next.BackendState === 'NeedsLogin' && next.AuthURL) {
+          await openLogin(next.AuthURL)
+          setNotice('Finish signing in in your browser.')
+        } else {
+          setNotice({ stop: 'Tailscale stopped', start: 'Tailscale started', connect: '', disconnect: 'Disconnected' }[name])
+        }
+      } finally {
+        setPendingAction('')
       }
     })
   }
@@ -302,13 +372,13 @@ function App() {
 
   function openRename() {
     setDraftName(self?.HostName && self.HostName !== 'localhost' ? self.HostName : selfName)
-    renameDialog.current?.showModal()
+    openDialog('rename')
   }
 
   function rename() {
     const name = draftName.trim()
     if (!name) return
-    renameDialog.current?.close()
+    closeDialog('rename')
     void run(async () => {
       await command('rename', name)
       await refresh()
@@ -330,7 +400,7 @@ function App() {
   }
 
   function selectExitNode(peer?: Peer) {
-    exitNodeDialog.current?.close()
+    closeDialog('exit-node')
     void run(async () => {
       await command('exit-node', peer ? exitNodeTarget(peer) : '')
       await refresh()
@@ -346,10 +416,10 @@ function App() {
   return (
     <>
       <header>
-        {page === 'settings' && <button className="icon-button back" onClick={() => setPage('overview')} aria-label="Back"><Icon d={icons.back} /></button>}
+        {page === 'settings' && <button className="icon-button back" onClick={() => navigate('overview')} aria-label="Back"><Icon d={icons.back} /></button>}
         <h1>{{ overview: 'Tailscale', devices: 'Devices', settings: 'Settings', log: 'Log' }[page]}</h1>
         {page === 'overview'
-          ? <button className="icon-button" onClick={() => setPage('settings')} aria-label="Settings"><Icon d={icons.settings} /></button>
+          ? <button className="icon-button" onClick={() => navigate('settings')} aria-label="Settings"><Icon d={icons.settings} /></button>
           : status && <span className={`chip ${tone}`}><i />{title}</span>}
       </header>
       <main aria-busy={busy}>
@@ -359,58 +429,54 @@ function App() {
           <section className={`hero ${tone}`} aria-labelledby="device-heading">
             <div className="hero-top">
               <p className="hero-state" aria-live="polite"><i />{title}</p>
-              {(busy || !status && !problem) && <md-circular-progress indeterminate aria-label="Working" />}
+              <div className="hero-control">
+                {!status && !problem && <md-circular-progress indeterminate aria-label="Working" />}
+                {status && !signingIn && <ControlledSwitch
+                  label="Tailscale connection"
+                  checked={running}
+                  disabled={busy || waiting}
+                  onToggle={(want) => action(want ? 'connect' : 'disconnect')}
+                />}
+              </div>
             </div>
             <div className="hero-name">
               <h2 id="device-heading">{selfName || 'This device'}</h2>
               {self && !stopped && <button className="icon-button" disabled={busy} onClick={openRename} aria-label="Rename this device"><Icon d={icons.edit} /></button>}
             </div>
-            {running && !signingIn && self?.DNSName && <p className="fqdn">{self.DNSName.replace(/\.$/, '')}</p>}
+            {running && !signingIn && tailnet && <p className="fqdn">{tailnet}</p>}
             {hint && <p className="hint">{hint}</p>}
-            {running && !signingIn && self?.TailscaleIPs?.length ? <div className="addresses">{self.TailscaleIPs.map((ip) => <Address key={ip} ip={ip} label="your" disabled={busy} onCopy={copy} />)}</div> : null}
-            {running && !signingIn
-              ? <md-filled-tonal-button disabled={busy} onClick={() => action('disconnect')}>Disconnect</md-filled-tonal-button>
-              : <md-filled-button disabled={busy || !status || waiting} onClick={connectOrSignIn}>{signingIn ? 'Sign in' : 'Connect'}</md-filled-button>}
+            {running && !signingIn && self?.TailscaleIPs?.length ? <div className="addresses">{self.TailscaleIPs.map((ip) => <Address key={ip} ip={ip} label={ip.includes(':') ? 'IPv6' : 'IPv4'} disabled={busy} onCopy={copy} />)}</div> : null}
+            {signingIn && <md-filled-button disabled={busy || !status || waiting} onClick={connectOrSignIn}>Sign in</md-filled-button>}
           </section>
 
-          {!stopped && <button
-            className={`exit-card${usingExitNode ? ' on' : ''}`}
-            disabled={busy || !running || prefs.advertiseExitNode || (!usingExitNode && exitNodePeers.length === 0)}
-            onClick={() => exitNodeDialog.current?.showModal()}
+          <button
+            className={`exit-card${exitNodeOnline ? ' on' : usingExitNode ? ' warn' : ''}`}
+            disabled={exitNodeDisabled}
+            onClick={() => openDialog('exit-node')}
             aria-label={`Exit node: ${useExitNodeHint}`}
           >
             <span className="exit-icon"><Icon d={icons.globe} /></span>
             <span className="exit-text"><strong>Exit node</strong><small className="exit-hint">{useExitNodeHint}</small></span>
-            <Icon d={icons.chevron} />
-          </button>}
+            {!exitNodeDisabled && <Icon d={icons.chevron} />}
+          </button>
 
-          {running && <button className="summary" onClick={() => setPage('devices')}>
-            <span className="summary-count"><i className="dot good" />{onlineCount}<span>of {total}</span></span>
-            <span className="summary-label">{total === 1 ? 'device online' : 'devices online'}</span>
+          {running && enabledSettings.length > 0 && <button
+            className="exit-card active-card"
+            onClick={() => navigate('settings')}
+            aria-label={`Enabled settings: ${enabledSettings.join(', ')}`}
+          >
+            <span className="exit-icon count" aria-hidden="true">{enabledSettings.length}</span>
+            <span className="exit-text">
+              <strong>Enabled settings</strong>
+              <small className="exit-hint">
+                <span className="exit-hint-text">{enabledLead}</span>
+                {enabledExtra > 0 && <span className="exit-hint-more">+{enabledExtra}</span>}
+              </small>
+            </span>
             <Icon d={icons.chevron} />
           </button>}
 
           {status?.Health?.length ? <ul className="health" aria-label="Warnings">{status.Health.map((message) => <li key={message}>{message}</li>)}</ul> : null}
-
-          {running && (prefs.ssh || prefs.advertiseExitNode) && <section className="settings-group" aria-labelledby="on-heading">
-            <h2 id="on-heading">Turned on</h2>
-            <dl className="settings">
-              {prefs.advertiseExitNode && <SettingSwitch
-                label="Run as exit node"
-                hint={exitNodeHint}
-                checked
-                disabled={busy}
-                onToggle={(want) => toggleSetting('advertise-exit-node', want, 'Exit node enabled', 'Exit node disabled')}
-              />}
-              {prefs.ssh && <SettingSwitch
-                label="Tailscale SSH"
-                hint={sshHint}
-                checked
-                disabled={busy}
-                onToggle={(want) => toggleSetting('ssh', want, 'Tailscale SSH enabled', 'Tailscale SSH disabled')}
-              />}
-            </dl>
-          </section>}
         </>}
 
         {page === 'settings' && <>
@@ -427,7 +493,7 @@ function App() {
               />
               <SettingSwitch
                 label="Accept subnet routes"
-                hint="Reach devices behind other routers"
+                hint="Reach LAN subnets"
                 checked={prefs.acceptRoutes}
                 disabled={busy || !running}
                 onToggle={(want) => toggleSetting('accept-routes', want, 'Subnet routes enabled', 'Subnet routes disabled')}
@@ -454,7 +520,7 @@ function App() {
               />
               <SettingSwitch
                 label="Keep awake"
-                hint={keepAwake ? 'Holding a wakelock. Uses more battery' : 'Stop sleep while connected. Uses more battery'}
+                hint={keepAwake ? 'Wakelock active' : 'Prevent sleep while connected'}
                 checked={keepAwake}
                 disabled={busy || !status}
                 onToggle={(want) => toggleSetting('keep-awake', want, 'Keep awake enabled', 'Keep awake disabled')}
@@ -479,7 +545,7 @@ function App() {
             ? <>{group('Online', onlinePeers)}{group('Offline', offlinePeers)}</>
             : (total > 0 || !selfMatches) && <div className="empty">
               <p>{total ? `Nothing matches “${query.trim()}”` : running ? 'No other devices yet' : 'Connect to see your devices'}</p>
-              {!total && !running && status && <md-filled-button disabled={busy || waiting} onClick={() => { setPage('overview'); connectOrSignIn() }}>{signingIn ? 'Sign in' : 'Connect'}</md-filled-button>}
+              {!total && !running && status && <md-filled-button disabled={busy || waiting} onClick={() => { navigate('overview'); connectOrSignIn() }}>{signingIn ? 'Sign in' : 'Connect'}</md-filled-button>}
             </div>}
         </section>}
 
@@ -489,17 +555,17 @@ function App() {
         </section>}
       </main>
 
-      <dialog ref={renameDialog} aria-labelledby="rename-heading" onClose={() => setDraftName('')}>
+      <dialog ref={renameDialog} aria-labelledby="rename-heading" onCancel={(event) => { event.preventDefault(); closeDialog('rename') }} onClose={() => setDraftName('')}>
         <h2 id="rename-heading">Rename device</h2>
         <p>Other devices use this name to reach your phone.</p>
         <input className="search" autoFocus aria-label="Device name" value={draftName} maxLength={63} onChange={(event) => setDraftName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') rename() }} />
         <div className="dialog-actions">
-          <md-text-button onClick={() => renameDialog.current?.close()}>Cancel</md-text-button>
+          <md-text-button onClick={() => closeDialog('rename')}>Cancel</md-text-button>
           <md-filled-tonal-button disabled={!draftName.trim()} onClick={rename}>Save</md-filled-tonal-button>
         </div>
       </dialog>
 
-      <dialog ref={exitNodeDialog} aria-labelledby="exit-node-heading">
+      <dialog ref={exitNodeDialog} aria-labelledby="exit-node-heading" onCancel={(event) => { event.preventDefault(); closeDialog('exit-node') }}>
         <h2 id="exit-node-heading" tabIndex={-1} autoFocus>Exit node</h2>
         <p>Route this phone’s internet traffic through another device.</p>
         <ul className="picker">
@@ -522,17 +588,17 @@ function App() {
         </ul>
         {(usingExitNode || prefs.exitNodeAllowLan) && <dl className="settings dialog-settings"><SettingSwitch
           label="Allow local network access"
-          hint="Keep Wi-Fi devices reachable on the exit node"
+          hint="Keep local Wi-Fi reachable"
           checked={prefs.exitNodeAllowLan}
           disabled={busy || !running}
           onToggle={(want) => toggleSetting('exit-node-allow-lan-access', want, 'Local network access enabled', 'Local network access disabled')}
         /></dl>}
         <div className="dialog-actions">
-          <md-text-button onClick={() => exitNodeDialog.current?.close()}>Close</md-text-button>
+          <md-text-button onClick={() => closeDialog('exit-node')}>Close</md-text-button>
         </div>
       </dialog>
 
-      <nav aria-label="Main navigation">{(['overview', 'devices', 'log'] as const).map((tab) => <button key={tab} aria-current={page === tab || (tab === 'overview' && page === 'settings') ? 'page' : undefined} onClick={() => setPage(tab)}>
+      <nav aria-label="Main navigation">{(['overview', 'devices', 'log'] as const).map((tab) => <button key={tab} aria-current={page === tab || (tab === 'overview' && page === 'settings') ? 'page' : undefined} onClick={() => navigate(tab)}>
         <span className="nav-icon"><Icon d={icons[tab]} />{tab === 'devices' && running && total > 0 && <b aria-label={`${onlineCount} online`}>{onlineCount}</b>}</span>
         {{ overview: 'Overview', devices: 'Devices', log: 'Log' }[tab]}
       </button>)}</nav>

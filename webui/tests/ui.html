@@ -91,8 +91,10 @@ try {
   await wait(() => document.querySelector('.hero-state')?.textContent === 'Disconnected', 'Initial status did not load')
   delay = 200
   document.dispatchEvent(new Event('visibilitychange'))
-  click('Connect')
-  click('Connect')
+  const connectSwitch = document.querySelector('.hero-control md-switch[aria-label="Tailscale connection"]')
+  assert(connectSwitch && !connectSwitch.disabled, 'Missing Connect switch')
+  connectSwitch.click()
+  connectSwitch.click()
   delay = 0
   await wait(() => signIns === 1, 'Connect was lost during polling, or sign-in did not open')
   assert(connects === 1, 'A double tap executed Connect twice')
@@ -118,7 +120,7 @@ try {
   status = live
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => document.querySelector('.hero-state')?.textContent === 'Connected', 'Finishing sign-in did not show Connected')
-  assert(document.querySelector('.summary')?.textContent.replace(/\s+/g, ' ').includes('1of 2devices online'), `Online summary is missing: ${document.querySelector('.summary')?.textContent}`)
+  assert(document.querySelector('nav .nav-icon b')?.textContent === '1', `Online badge is missing: ${document.querySelector('nav .nav-icon b')?.textContent}`)
   document.querySelector('[aria-label="Rename this device"]').click()
   const nameInput = document.querySelector('dialog input')
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(nameInput, "Pixel 'phone'")
@@ -148,7 +150,7 @@ try {
   const savedPeers = status.Peer
   status = { ...status, Peer: {} }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => document.querySelector('.exit-hint')?.textContent === 'Using unavailable exit node', 'Unavailable exit node hint did not appear')
+  await wait(() => document.querySelector('.exit-hint')?.textContent === 'Selected exit node unavailable', 'Unavailable exit node hint did not appear')
   assert(!document.querySelector('.exit-card').disabled, 'An unavailable exit node must stay clearable')
   document.querySelector('.exit-card').click()
   const noneOption = [...document.querySelectorAll('.picker button')].find(node => node.textContent.includes('None'))
@@ -157,10 +159,10 @@ try {
   await wait(() => document.querySelector('.notice')?.textContent === 'Exit node cleared', 'Clearing unavailable exit node failed')
   status = { ...status, Peer: { ...savedPeers, a: { ...savedPeers.a, ExitNode: false } } }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => document.querySelector('.summary')?.textContent.replace(/\s+/g, ' ').includes('1of 2devices online'), 'Peers did not restore')
+  await wait(() => document.querySelector('nav .nav-icon b')?.textContent === '1', 'Peers did not restore')
 
   document.querySelector('dialog[open] md-text-button')?.click()
-  assert(!document.querySelector('#on-heading'), 'Home should not list anything as turned on yet')
+  assert(!document.querySelector('.active-card'), 'Home should not list anything as active yet')
   document.querySelector('[aria-label="Settings"]').click()
   await wait(() => switchByLabel('Run as exit node'), 'Settings page did not open')
   // Run as exit node (with rollback + approval + external off).
@@ -172,7 +174,7 @@ try {
   assert(!exitSwitch.selected, 'Failed exit-node toggle should keep the switch off')
   failExitNode = false
   exitSwitch.click()
-  await wait(() => exitSwitch.selected && exitSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent.includes('Approve this device'), 'Exit node switch did not enter waiting-for-approval state')
+  await wait(() => exitSwitch.selected && exitSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent.includes('Approve in admin console'), 'Exit node switch did not enter waiting-for-approval state')
   status = { ...status, Self: { ...status.Self, ExitNodeOption: true } }
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => exitSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent.includes('Active'), 'Approved exit node did not show Active state')
@@ -207,18 +209,13 @@ try {
   failSSH = false
   sshSwitch.click()
   await wait(() => sshSwitch.selected && sshSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent === 'ssh root@pixel', 'SSH switch did not turn on')
-  // A forgotten SSH server must show on Home, with a switch to turn it off there.
+  // Active settings show as one summary card on Home that opens Settings.
   document.querySelector('[aria-label="Back"]').click()
-  await wait(() => document.querySelector('#on-heading') && switchByLabel('Tailscale SSH'), 'Home did not show SSH as turned on')
+  await wait(() => document.querySelector('.active-card')?.textContent.includes('Tailscale SSH'), 'Home did not show active Tailscale SSH')
+  document.querySelector('.active-card').click()
+  await wait(() => switchByLabel('Tailscale SSH')?.selected, 'Tapping Active card did not open Settings')
   switchByLabel('Tailscale SSH').click()
-  await wait(() => !prefs.RunSSH && !document.querySelector('#on-heading'), 'Turning SSH off from Home failed')
-  document.querySelector('[aria-label="Settings"]').click()
-  await wait(() => switchByLabel('Keep awake'), 'Settings page did not reopen')
-  const sshAgain = switchByLabel('Tailscale SSH')
-  sshAgain.click()
-  await wait(() => prefs.RunSSH && sshAgain.selected, 'SSH did not turn back on')
-  sshAgain.click()
-  await wait(() => !prefs.RunSSH && !sshAgain.selected && document.querySelector('.notice')?.textContent === 'Tailscale SSH disabled', 'SSH switch did not turn off')
+  await wait(() => !prefs.RunSSH && !switchByLabel('Tailscale SSH').selected && document.querySelector('.notice')?.textContent === 'Tailscale SSH disabled', 'SSH switch did not turn off')
 
   const awakeSwitch = switchByLabel('Keep awake')
   assert(awakeSwitch && !awakeSwitch.disabled && !awakeSwitch.selected, 'Keep awake switch should be enabled and off')
@@ -254,6 +251,17 @@ try {
   failLog = false
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => !document.querySelector('[role=alert]'), 'Recovered log left a stale failure banner')
+  // System back returns from Log/Settings to Overview, and closes an open dialog instead of leaving the page.
+  window.history.back()
+  await wait(() => document.querySelector('#device-heading'), 'Back from Log did not return to Overview')
+  document.querySelector('[aria-label="Settings"]').click()
+  await wait(() => switchByLabel('Keep awake'), 'Settings did not open for back test')
+  window.history.back()
+  await wait(() => document.querySelector('#device-heading'), 'Back from Settings did not return to Overview')
+  document.querySelector('.exit-card').click()
+  await wait(() => document.querySelector('dialog[open]'), 'Exit node dialog did not open for back test')
+  window.history.back()
+  await wait(() => !document.querySelector('dialog[open]') && document.querySelector('#device-heading'), 'Back did not close the open dialog on Overview')
   document.title = 'WebUI checks passed'
   document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, no contact, sign in again, rename, exit nodes, settings page, turned on list, routes, shields, SSH, keep awake, devices, search, log recovery.'
 } catch (error) {
