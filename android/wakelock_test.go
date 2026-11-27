@@ -127,3 +127,42 @@ func TestAndroidWakelockLifecycle(t *testing.T) {
 		t.Fatalf("wake_unlock on shutdown = %q, want ksu_tailscale", b)
 	}
 }
+
+func TestAndroidWakelockModuleDescription(t *testing.T) {
+	dir := t.TempDir()
+	prop := filepath.Join(dir, "module.prop")
+	orig := "id=ksu-tailscale\nname=KernelSU Tailscale\ndescription=Tailscale for KernelSU and APatch\nversion=v1.0.0\n"
+	if err := os.WriteFile(prop, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateModuleDescription(prop, "status: active | 100.64.0.1 | ssh | hosts: bindhosts"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(prop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "id=ksu-tailscale\nname=KernelSU Tailscale\ndescription=status: active | 100.64.0.1 | ssh | hosts: bindhosts\nversion=v1.0.0\n"
+	if string(got) != want {
+		t.Fatalf("module.prop =\n%s\nwant:\n%s", got, want)
+	}
+
+	target := filepath.Join(dir, "hosts_target")
+	for _, tc := range []struct {
+		path string
+		want string
+	}{
+		{"/data/adb/hosts\n", "bindhosts"},
+		{"/data/adb/modules/bindhosts/system/etc/hosts\n", "bindhosts"},
+		{"/data/adb/hostsredirect/hosts\n", "hostsredirect"},
+		{"/data/adb/tailscale/hosts\n", "bind"},
+		{"/system/etc/hosts\n", "system"},
+	} {
+		if err := os.WriteFile(target, []byte(tc.path), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := androidHostsMode(target); got != tc.want {
+			t.Fatalf("androidHostsMode(%q) = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+}

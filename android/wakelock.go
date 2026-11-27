@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -21,6 +22,7 @@ const (
 	androidWakelockFlag    = "/data/adb/tailscale/keep_awake"
 	androidWakeLockFile    = "/sys/power/wake_lock"
 	androidWakeUnlockFile  = "/sys/power/wake_unlock"
+	androidModulePropFile  = "/data/adb/modules/ksu-tailscale/module.prop"
 	androidWakelockTTL     = 90 * time.Second
 	androidWakelockRefresh = 30 * time.Second
 )
@@ -49,19 +51,112 @@ func (b *LocalBackend) startAndroidWakelock() {
 
 func (b *LocalBackend) runAndroidWakelock(ctx context.Context, cfg androidWakelockConfig) {
 	kick := make(chan struct{}, 1)
+	var lastDesc string
+	syncDesc := func() {
+		desc := b.androidModuleDescription()
+		if desc == lastDesc {
+			return
+		}
+		if updateModuleDescription(androidModulePropFile, desc) == nil {
+			lastDesc = desc
+		}
+	}
 	trigger := func() {
+		syncDesc()
 		select {
 		case kick <- struct{}{}:
 		default:
 		}
 	}
 	go func() {
-		b.WatchNotifications(ctx, ipn.NotifyInitialState, trigger, func(*ipn.Notify) bool {
+		const mask = ipn.NotifyInitialState | ipn.NotifyInitialPrefs
+		b.WatchNotifications(ctx, mask, trigger, func(*ipn.Notify) bool {
 			trigger()
 			return true
 		})
 	}()
+	defer func() {
+		_ = updateModuleDescription(androidModulePropFile, "status: stopped")
+	}()
 	runWakelockLoop(ctx, cfg, func() bool { return b.State() == ipn.Running }, kick)
+}
+
+func (b *LocalBackend) androidModuleDescription() string {
+	st := b.StatusWithoutPeers()
+	var parts []string
+	switch b.State() {
+	case ipn.Running:
+		if st != nil && st.Self != nil && !st.Self.Online {
+			parts = append(parts, "status: no contact")
+		} else {
+			parts = append(parts, "status: active")
+		}
+		if st != nil && len(st.TailscaleIPs) > 0 {
+			parts = append(parts, st.TailscaleIPs[0].String())
+		}
+		if prefs := b.Prefs(); prefs.Valid() {
+			if prefs.ExitNodeID() != "" || prefs.ExitNodeIP().IsValid() {
+				parts = append(parts, "exit node")
+			} else if prefs.AdvertisesExitNode() {
+				parts = append(parts, "hosting exit node")
+			}
+			if prefs.RunSSH() {
+				parts = append(parts, "ssh")
+			}
+		}
+	case ipn.NeedsLogin:
+		parts = append(parts, "status: not signed in")
+	case ipn.NeedsMachineAuth:
+		parts = append(parts, "status: waiting for approval")
+	case ipn.Starting, ipn.NoState:
+		parts = append(parts, "status: starting")
+	default:
+		parts = append(parts, "status: disconnected")
+	}
+	if mode := androidHostsMode(androidHostsTargetFile); mode != "" {
+		parts = append(parts, "hosts: "+mode)
+	}
+	return strings.Join(parts, " | ")
+}
+
+func androidHostsMode(targetFile string) string {
+	raw, err := os.ReadFile(targetFile)
+	if err != nil {
+		return ""
+	}
+	target := strings.TrimSpace(string(raw))
+	switch {
+	case target == "":
+		return ""
+	case strings.Contains(target, "bindhosts") || target == "/data/adb/hosts":
+		return "bindhosts"
+	case strings.Contains(target, "hostsredirect"):
+		return "hostsredirect"
+	case target == "/data/adb/tailscale/hosts":
+		return "bind"
+	default:
+		return "system"
+	}
+}
+
+func updateModuleDescription(propPath, desc string) error {
+	raw, err := os.ReadFile(propPath)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(raw), "\n")
+	replaced := false
+	for i, line := range lines {
+		if strings.HasPrefix(line, "description=") {
+			lines[i] = "description=" + desc
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		lines = append(lines, "description="+desc)
+	}
+	return os.WriteFile(propPath, []byte(strings.Join(lines, "\n")), 0o644)
 }
 
 // runWakelockLoop refreshes a timed kernel wakelock while the flag file exists

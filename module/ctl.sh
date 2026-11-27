@@ -101,6 +101,8 @@ stop() {
     fi
     wakelock_release
     rm -f "$PIDFILE"
+    prop=/data/adb/modules/ksu-tailscale/module.prop
+    [ ! -f "$prop" ] || sed -i 's/^description=.*/description=status: stopped/' "$prop" 2>/dev/null || true
 }
 
 set_bool() {

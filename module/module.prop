@@ -3,4 +3,4 @@ name=KSU Tailscale
 version=v1.0.0
 versionCode=1
 author=chisewaguri
-description=Tailscale for KernelSU and APatch with MagicDNS device names. Open the WebUI to connect.
+description=Tailscale for KernelSU and APatch
