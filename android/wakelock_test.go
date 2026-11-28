@@ -131,7 +131,7 @@ func TestAndroidWakelockLifecycle(t *testing.T) {
 func TestAndroidWakelockModuleDescription(t *testing.T) {
 	dir := t.TempDir()
 	prop := filepath.Join(dir, "module.prop")
-	orig := "id=ksu-tailscale\nname=KernelSU Tailscale\ndescription=Tailscale for KernelSU and APatch\nversion=v1.0.0\n"
+	orig := "id=ksu-tailscale\nname=KernelSU Tailscale\ndescription=Native tailscaled daemon with MagicDNS, Tailscale SSH, and Taildrop\nversion=v1.0.0\n"
 	if err := os.WriteFile(prop, []byte(orig), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -155,6 +155,7 @@ func TestAndroidWakelockModuleDescription(t *testing.T) {
 		{"/data/adb/hosts\n", "bindhosts"},
 		{"/data/adb/modules/bindhosts/system/etc/hosts\n", "bindhosts"},
 		{"/data/adb/hostsredirect/hosts\n", "hostsredirect"},
+		{"/data/adb/modules/hosts/system/etc/hosts\n", "systemless"},
 		{"/data/adb/tailscale/hosts\n", "bind"},
 		{"/system/etc/hosts\n", "system"},
 	} {

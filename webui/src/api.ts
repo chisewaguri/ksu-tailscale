@@ -59,7 +59,7 @@ export const emptyPrefs: Prefs = {
 }
 
 export async function command(action: ControlAction, ...args: string[]): Promise<string> {
-  if (!isKsuWebui()) throw new Error('Open this WebUI in KernelSU or APatch Manager.')
+  if (!isKsuWebui()) throw new Error('Open this WebUI in KernelSU, APatch, or a WebUI app.')
   const { errno, stdout, stderr } = await exec(`sh ${ctl} ${action}${args.map((arg) => ` ${shellQuote(arg)}`).join('')}`)
   if (errno !== 0) throw new Error(stderr.trim() || stdout.trim() || `Command failed with exit code ${errno}.`)
   return stdout

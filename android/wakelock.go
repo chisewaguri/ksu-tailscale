@@ -132,6 +132,8 @@ func androidHostsMode(targetFile string) string {
 		return "bindhosts"
 	case strings.Contains(target, "hostsredirect"):
 		return "hostsredirect"
+	case target == "/data/adb/modules/hosts/system/etc/hosts":
+		return "systemless"
 	case target == "/data/adb/tailscale/hosts":
 		return "bind"
 	default:

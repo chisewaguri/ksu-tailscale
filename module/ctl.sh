@@ -9,10 +9,9 @@ WAKE_LOCK_FILE=${TS_WAKE_LOCK_FILE:-/sys/power/wake_lock}
 WAKE_UNLOCK_FILE=${TS_WAKE_UNLOCK_FILE:-/sys/power/wake_unlock}
 export HOME=$TS
 export TS_LOGS_DIR=$TS
-export PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/system/bin:$PATH"
+export PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:/system/bin:$PATH"
 umask 077
-BB=/data/adb/ksu/bin/busybox
-[ -x "$BB" ] || BB=/data/adb/ap/bin/busybox
+BB=$(command -v busybox 2>/dev/null || true)
 # Android's sh closes descriptors opened by exec in child processes, so
 # BusyBox flock could not see the lock below. BusyBox ash keeps them open.
 if [ -z "$TS_CTL_ASH" ] && [ -x "$BB" ]; then
