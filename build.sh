@@ -32,9 +32,11 @@ printf '{"Replace":{"%s/peerhosts.go":"%s/android/peerhosts.go","%s/peerhosts_st
 (cd "$SOURCE" && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAddAndDelConnmarkSaveRule' ./util/linuxfw)
 
 # Linux builds include the kernel router and upstream's Android DNS and CA-root fallbacks.
-for arch in arm arm64; do
+for spec in arm:arm arm64:arm64 x86:386 x64:amd64; do
+    arch=${spec%%:*}
+    goarch=${spec#*:}
     mkdir -p "build/bin/$arch"
-    (cd "$SOURCE" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOARM=7 GOFLAGS=-overlay=../overlay.json \
+    (cd "$SOURCE" && CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM=7 GOFLAGS=-overlay=../overlay.json \
         TAGS=ts_include_cli,ts_omit_systray,ts_omit_webclient \
         sh ./build_dist.sh --strip -o "../bin/$arch/tailscaled" ./cmd/tailscaled)
 done

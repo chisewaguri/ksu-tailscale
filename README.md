@@ -16,7 +16,7 @@ Runs Tailscale as a root daemon on Android without using Android's VPN slot. Mag
 ## Requirements
 
 - [KernelSU](https://github.com/tiann/KernelSU), [APatch](https://github.com/bmax121/APatch), or [Magisk](https://github.com/topjohnwu/Magisk)
-- An `arm` or `arm64` device with kernel TUN support
+- An `arm`, `arm64`, `x86`, or `x86_64` device with kernel TUN support
 
 ## Usage
 

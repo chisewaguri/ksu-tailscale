@@ -14,7 +14,8 @@ else
     abort "This module requires KernelSU, APatch, or Magisk"
 fi
 case "$ARCH" in
-    arm|arm64) ;;
+    arm|arm64|x86|x64) ;;
+    x86_64) ARCH=x64 ;;
     *) abort "Unsupported architecture: $ARCH" ;;
 esac
 [ ! -d /data/adb/modules/magisk-tailscaled ] || abort "Remove magisk-tailscaled before installing this module"
