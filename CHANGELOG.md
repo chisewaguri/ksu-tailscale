@@ -5,7 +5,7 @@ Native Tailscale daemon for KernelSU, APatch, and Magisk, with MagicDNS alongsid
 
 ### v1.0.0
 
-> First release. Runs Tailscale 1.104.1 with a WebUI, MagicDNS device names, exit nodes, Taildrop, and Tailscale SSH.
+> First release. Runs Tailscale 1.104.7 with a WebUI, MagicDNS device names, exit nodes, Taildrop, and Tailscale SSH.
 
 #### Module
 - run `tailscaled` from `/data/adb/tailscale` on `/dev/net/tun` without using Android's VPN slot, with routing patched for Android's per-network route tables

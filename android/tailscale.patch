@@ -19,10 +19,10 @@ index 76054ef..22ac32e 100644
 +		return
 +	}
 diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
-index d869979..5045480 100644
+index 519c5ae..2f71ec6 100644
 --- a/ipn/ipnlocal/local.go
 +++ b/ipn/ipnlocal/local.go
-@@ -241,0 +242,2 @@ type LocalBackend struct {
+@@ -250,0 +251,2 @@ type LocalBackend struct {
 +	androidHostsDone chan struct{} // closed when the Android hosts sync exits
 +
 @@ -731,0 +734,2 @@ func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, lo
@@ -30,7 +30,7 @@ index d869979..5045480 100644
 +
 @@ -1401,0 +1406 @@ func (b *LocalBackend) shutdown() {
 +	b.shutdownAndroidHosts()
-@@ -8233,0 +8239,3 @@ func (b *LocalBackend) updateSELinuxHealthWarning() {
+@@ -8356,0 +8362,3 @@ func (b *LocalBackend) updateSELinuxHealthWarning() {
 +	if _, err := os.Stat("/dev/__properties__"); err == nil {
 +		return
 +	}
@@ -98,32 +98,32 @@ index 3e22a83..6a8d453 100644
 +}
 +
 diff --git a/ssh/tailssh/incubator.go b/ssh/tailssh/incubator.go
-index 69bb81a..f224441 100644
+index 9d397fa..d1bac6d 100644
 --- a/ssh/tailssh/incubator.go
 +++ b/ssh/tailssh/incubator.go
-@@ -489,0 +490,3 @@ func shouldAttemptLoginShell(dlogf logger.Logf, ia incubatorArgs) bool {
+@@ -549,0 +550,3 @@ func shouldAttemptLoginShell(dlogf logger.Logf, ia incubatorArgs) bool {
 +	if isAndroid() {
 +		return false
 +	}
-@@ -1002,0 +1006,3 @@ func (ss *sshSession) startWithPTY() (ptyFile, tty *os.File, err error) {
+@@ -1181,0 +1185,3 @@ func (ss *sshSession) startWithPTY(envFile *os.File) (ptyFile, tty *os.File, err
 +	if err := androidPTYAllowed(); err != nil {
 +		return nil, nil, err
 +	}
-@@ -1082,0 +1089 @@ func (ss *sshSession) startWithPTY() (ptyFile, tty *os.File, err error) {
+@@ -1255,0 +1262 @@ func (ss *sshSession) startWithPTY(envFile *os.File) (ptyFile, tty *os.File, err
 +	chownAndroidPTY(tty, ss.conn.localUser)
 diff --git a/ssh/tailssh/process_unix.go b/ssh/tailssh/process_unix.go
-index 1a8243a..ea7b32d 100644
+index 70df04b..72cc512 100644
 --- a/ssh/tailssh/process_unix.go
 +++ b/ssh/tailssh/process_unix.go
-@@ -96,0 +97,3 @@ func systemHostKeyFile(typ string) string {
+@@ -149,0 +150,3 @@ func systemHostKeyFile(typ string) string {
 +	if p, ok := androidSystemHostKeyFile(typ); ok {
 +		return p
 +	}
 diff --git a/ssh/tailssh/user_unix.go b/ssh/tailssh/user_unix.go
-index eb19418..c252aa2 100644
+index d482b09..4e78219 100644
 --- a/ssh/tailssh/user_unix.go
 +++ b/ssh/tailssh/user_unix.go
-@@ -75,0 +76,3 @@ func defaultPathForUser(u *user.User) string {
+@@ -85,0 +86,3 @@ func defaultPathForUser(u *userMeta) string {
 +	if p, ok := androidDefaultPath(); ok {
 +		return p
 +	}
@@ -174,7 +174,7 @@ index f310800..429122a 100644
 +		"--nfmask", tsconst.LinuxFwmarkMask,
 +		"--ctmask", tsconst.LinuxFwmarkMask,
 diff --git a/util/osuser/group_ids.go b/util/osuser/group_ids.go
-index 34d15c9..14f8fb7 100644
+index 4d43f2d..70cbbef 100644
 --- a/util/osuser/group_ids.go
 +++ b/util/osuser/group_ids.go
 @@ -37,0 +38,4 @@ func GetGroupIds(user *user.User) ([]string, error) {
@@ -183,10 +183,10 @@ index 34d15c9..14f8fb7 100644
 +	}
 +
 diff --git a/util/osuser/user.go b/util/osuser/user.go
-index 3fdbfbb..40c9922 100644
+index fccaae4..5be1efd 100644
 --- a/util/osuser/user.go
 +++ b/util/osuser/user.go
-@@ -98,0 +99,4 @@ func lookup(usernameOrUID string, std lookupStd, wantShell bool) (*user.User, st
+@@ -103,0 +104,4 @@ func lookup(usernameOrUID string, std lookupStd, wantShell bool) (*user.User, st
 +	if u, shell, ok, err := lookupAndroidUser(usernameOrUID, wantShell); ok {
 +		return u, shell, err
 +	}
