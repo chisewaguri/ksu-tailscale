@@ -96,10 +96,17 @@ stop() {
             running || break
             sleep 1
         done
+        if running; then
+            kill -9 "$pid" 2>/dev/null || true
+            for _ in 1 2 3 4 5; do
+                running || break
+                sleep 1
+            done
+        fi
         running && fail "Daemon is still stopping. Its PID file has been kept."
     fi
     wakelock_release
-    rm -f "$PIDFILE"
+    rm -f "$PIDFILE" "$TS/tailscaled.sock"
     prop=/data/adb/modules/ksu-tailscale/module.prop
     [ ! -f "$prop" ] || sed -i 's/^description=.*/description=status: stopped/' "$prop" 2>/dev/null || true
 }
