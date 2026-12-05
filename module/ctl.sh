@@ -106,6 +106,14 @@ stop() {
         running && fail "Daemon is still stopping. Its PID file has been kept."
     fi
     wakelock_release
+    # tailscaled restores this on a clean exit. This catches a daemon that was killed.
+    if [ -f "$TS/tether_offload_prev" ]; then
+        prev=$(cat "$TS/tether_offload_prev")
+        case "$prev" in
+            ''|null) settings delete global tether_offload_disabled >/dev/null 2>&1 ;;
+            *) settings put global tether_offload_disabled "$prev" >/dev/null 2>&1 ;;
+        esac && rm -f "$TS/tether_offload_prev"
+    fi
     rm -f "$PIDFILE" "$TS/tailscaled.sock"
     prop=/data/adb/modules/ksu-tailscale/module.prop
     [ ! -f "$prop" ] || sed -i 's/^description=.*/description=status: stopped/' "$prop" 2>/dev/null || true

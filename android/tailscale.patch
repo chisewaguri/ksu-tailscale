@@ -19,7 +19,7 @@ index 76054ef..22ac32e 100644
 +		return
 +	}
 diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
-index 014611a..97d4c36 100644
+index 014611a..5e763bd 100644
 --- a/ipn/ipnlocal/local.go
 +++ b/ipn/ipnlocal/local.go
 @@ -259,0 +260,2 @@ type LocalBackend struct {
@@ -30,7 +30,12 @@ index 014611a..97d4c36 100644
 +
 @@ -1428,0 +1433 @@ func (b *LocalBackend) shutdown() {
 +	b.shutdownAndroidHosts()
-@@ -8683,0 +8689,3 @@ func (b *LocalBackend) updateSELinuxHealthWarning() {
+@@ -3827,0 +3833 @@ func internalAndExternalInterfacesFrom(il netmon.InterfaceList, goos string) (in
++	tetherIfaces := androidTetherInterfaces()
+@@ -3835 +3841 @@ func internalAndExternalInterfacesFrom(il netmon.InterfaceList, goos string) (in
+-		if iface.IsLoopback() {
++		if iface.IsLoopback() || isAndroidTetherIface(iface.Name, tetherIfaces) {
+@@ -8683,0 +8690,3 @@ func (b *LocalBackend) updateSELinuxHealthWarning() {
 +	if _, err := os.Stat("/dev/__properties__"); err == nil {
 +		return
 +	}
@@ -147,12 +152,56 @@ index 3a7a4cf..4f6410e 100644
 +	LinuxBypassMark    = "0x8000000"
 +	LinuxBypassMarkNum = 0x8000000
 diff --git a/util/linuxfw/iptables_runner.go b/util/linuxfw/iptables_runner.go
-index ad983fb..5eeff57 100644
+index ad983fb..c1707f6 100644
 --- a/util/linuxfw/iptables_runner.go
 +++ b/util/linuxfw/iptables_runner.go
-@@ -551 +551 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+@@ -173,0 +174 @@ func (i *iptablesRunner) AddHooks() error {
++	i.addAndroidRawHooks()
+@@ -207,0 +209 @@ func (i *iptablesRunner) AddChains() error {
++	i.addAndroidRawChains()
+@@ -261,0 +264,3 @@ func (i *iptablesRunner) addBase4(tunname string) error {
++	if err := i.addAndroidBase4(tunname); err != nil {
++		return err
++	}
+@@ -374,0 +380,3 @@ func (i *iptablesRunner) addBase6(tunname string) error {
++	if err := i.addAndroidBase6(tunname); err != nil {
++		return err
++	}
+@@ -394,0 +403 @@ func (i *iptablesRunner) DelChains() error {
++	i.delAndroidRawChains()
+@@ -426,0 +436 @@ func (i *iptablesRunner) DelBase() error {
++	i.delAndroidRawBase()
+@@ -446,0 +457 @@ func (i *iptablesRunner) DelHooks(logf logger.Logf) error {
++	i.delAndroidRawHooks(logf)
+@@ -541,3 +552,2 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+-	// Check if rules already exist (idempotency)
+-	for _, ipt := range i.getTables() {
+-		rules, err := ipt.List("mangle", "PREROUTING")
++	hasConnmarkRule := func(ipt iptablesInterface, chain, action string) bool {
++		rules, err := ipt.List("mangle", chain)
+@@ -545 +555 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+-			continue
++			return false
+@@ -547 +556,0 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+-		// Look for existing connmark restore rule
+@@ -550,4 +559,3 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+-				strings.Contains(rule, "restore-mark") &&
 -				strings.Contains(rule, "ctmask 0xff0000") {
+-				// Rules already exist, skip adding
+-				return nil
++				strings.Contains(rule, action) &&
 +				strings.Contains(rule, "ctmask "+fwmarkMask) {
++				return true
+@@ -555,0 +564 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
++		return false
+@@ -562,0 +572,3 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
++		if hasConnmarkRule(ipt, "PREROUTING", "restore-mark") {
++			continue
++		}
+@@ -579,0 +592,3 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
++		if hasConnmarkRule(ipt, "OUTPUT", "save-mark") {
++			continue
++		}
 diff --git a/util/linuxfw/iptables_runner_test.go b/util/linuxfw/iptables_runner_test.go
 index f310800..429122a 100644
 --- a/util/linuxfw/iptables_runner_test.go
@@ -206,15 +255,139 @@ index d42c8fb..db4601e 100644
 +			}
 +		}
 diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
-index 0d23572..ca59402 100644
+index 0d23572..35b62c2 100644
 --- a/wgengine/router/osrouter/router_linux.go
 +++ b/wgengine/router/osrouter/router_linux.go
-@@ -1658,0 +1659,4 @@ func ipRules() []netlink.Rule {
-+	// Android keeps default routes in per-network tables, not main or default.
-+	if _, err := os.Stat("/dev/__properties__"); err == nil {
-+		return ubntIPRules
+@@ -369,2 +369 @@ func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {
+-			r.logf("somebody (likely systemd-networkd) deleted ip rules; restoring Tailscale's")
+-			r.justAddIPRules()
++			r.restoreRulesAndHooks()
+@@ -374,0 +374,20 @@ func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {
++func (r *linuxRouter) restoreRulesAndHooks() {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	if r.closed.Load() {
++		return
 +	}
-@@ -1709,0 +1714,3 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
++	r.logf("somebody (likely systemd-networkd) deleted ip rules; restoring Tailscale's")
++	r.justAddIPRules()
++	if isAndroidOS() && r.netfilterMode == netfilterOn && r.nfr != nil {
++		if err := r.nfr.AddHooks(); err != nil {
++			r.logf("warning: failed to restore netfilter hooks: %v", err)
++		}
++		if r.connmarkEnabled {
++			if err := r.nfr.AddConnmarkSaveRule(); err != nil {
++				r.logf("warning: failed to restore connmark rules: %v", err)
++			}
++		}
++	}
++}
++
+@@ -399,0 +419,4 @@ func (r *linuxRouter) Close() error {
++	if isAndroidOS() {
++		syncAndroidTetherOffload(r.logf, false)
++	}
++
+@@ -615,0 +639,20 @@ func (r *linuxRouter) Set(cfg *router.Config) error {
++	if netfilterOn && isAndroidOS() && r.nfr != nil {
++		// Re-ensure built-in hooks in case Android netd flushed chains.
++		if err := r.nfr.AddHooks(); err != nil {
++			r.logf("warning: failed to ensure netfilter hooks: %v", err)
++		}
++		if r.connmarkEnabled {
++			if err := r.nfr.AddConnmarkSaveRule(); err != nil {
++				r.logf("warning: failed to ensure connmark rules: %v", err)
++			}
++		}
++		if bypass, ok := r.nfr.(interface{ SetAndroidOffloadBypass([]netip.Prefix) error }); ok {
++			if err := bypass.SetAndroidOffloadBypass(cfg.Routes); err != nil {
++				r.logf("warning: failed to update android offload bypass: %v", err)
++			}
++		}
++	}
++	if isAndroidOS() {
++		syncAndroidTetherOffload(r.logf, hasDefaultRoute(cfg.Routes))
++	}
++
+@@ -1655,0 +1699,29 @@ func mustRouteTable(num int) RouteTable {
++var isAndroidOS = func() bool {
++	_, err := os.Stat("/dev/__properties__")
++	return err == nil
++}
++
++// Android keeps default routes in per-network tables rather than main/default
++// and marks netd DNS, dnsmasq, NetworkMonitor, and VpnService.protect sockets
++// with Fwmark.protectedFromVpn (0x20000). Skip table 52 for protected sockets
++// by jumping past pref 5270 to a nop anchor at pref 5275. Keep pref 75 before
++// pref 65 so the goto target exists before the goto rule is added.
++var androidIPRules = []netlink.Rule{
++	{
++		Priority: 75,
++		Type:     unix.FR_ACT_NOP,
++	},
++	{
++		Priority: 65,
++		Mark:     0x20000,
++		Mask:     0x20000,
++		Goto:     75,
++	},
++	{
++		Priority: 70,
++		Invert:   true,
++		Mark:     tsconst.LinuxBypassMarkNum,
++		Table:    tailscaleRouteTable.Num,
++	},
++}
++
+@@ -1658,0 +1731,3 @@ func ipRules() []netlink.Rule {
++	if isAndroidOS() {
++		return androidIPRules
++	}
+@@ -1679 +1754,11 @@ func (r *linuxRouter) justAddIPRules() error {
+-				ru.Mask = tsconst.LinuxFwmarkMaskNum
++				if ru.Mask == 0 {
++					ru.Mask = tsconst.LinuxFwmarkMaskNum
++				}
++			} else {
++				ru.Mark = -1
++				ru.Mask = -1
++			}
++			if ru.Goto > 0 {
++				ru.Goto += r.ipPolicyPrefBase
++			} else {
++				ru.Goto = -1
+@@ -1681 +1765,0 @@ func (r *linuxRouter) justAddIPRules() error {
+-			ru.Goto = -1
+@@ -1709,0 +1794,3 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
 +			if rule.Invert {
 +				args = append(args, "not")
 +			}
+@@ -1712 +1799,5 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
+-					args = append(args, "fwmark", fmt.Sprintf("0x%x/%s", rule.Mark, tsconst.LinuxFwmarkMask))
++					mask := rule.Mask
++					if mask == 0 {
++						mask = tsconst.LinuxFwmarkMaskNum
++					}
++					args = append(args, "fwmark", fmt.Sprintf("0x%x/0x%x", rule.Mark, mask))
+@@ -1716,0 +1808,3 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
++			if rule.Goto > 0 {
++				args = append(args, "goto", strconv.Itoa(rule.Goto+r.ipPolicyPrefBase))
++			}
+@@ -1721,0 +1816,2 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
++			} else if rule.Type == unix.FR_ACT_NOP {
++				args = append(args, "nop")
+@@ -1750,0 +1847 @@ func (r *linuxRouter) delIPRules() error {
++	rules := ipRules()
+@@ -1752 +1849,2 @@ func (r *linuxRouter) delIPRules() error {
+-		for _, ru := range ipRules() {
++		for i := len(rules) - 1; i >= 0; i-- {
++			ru := rules[i]
+@@ -1788,0 +1887 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
++	rules := ipRules()
+@@ -1795 +1894,2 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
+-		for _, rule := range ipRules() {
++		for i := len(rules) - 1; i >= 0; i-- {
++			rule := rules[i]
+@@ -1803 +1903 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
+-			} else {
++			} else if rule.Type == unix.RTN_UNREACHABLE {
