@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-VERSION=1.104.7
-REVISION=cbc74fe48ef1b1649f69a4d9a602319427e25102
+VERSION=1.106.4
+REVISION=495fc46e0376ace00c2c941cafd9d43a7be01e73
 SOURCE="$PWD/build/source"
 mkdir -p build
 if [ ! -d "$SOURCE" ]; then
@@ -36,7 +36,7 @@ for spec in arm:arm arm64:arm64 x86:386 x64:amd64; do
     arch=${spec%%:*}
     goarch=${spec#*:}
     mkdir -p "build/bin/$arch"
-    (cd "$SOURCE" && CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM=7 GOFLAGS=-overlay=../overlay.json \
+    (cd "$SOURCE" && TS_USE_TOOLCHAIN=1 CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM=7 GOFLAGS=-overlay=../overlay.json \
         TAGS=ts_include_cli,ts_omit_systray,ts_omit_webclient \
         sh ./build_dist.sh --strip -o "../bin/$arch/tailscaled" ./cmd/tailscaled)
 done

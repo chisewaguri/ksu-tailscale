@@ -6,7 +6,9 @@
 package taildrop
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -102,7 +104,7 @@ func (a *androidFileOps) OpenWriter(name string, offset int64, perm os.FileMode)
 	if err != nil {
 		return nil, "", err
 	}
-	return fsFileOps{rootDir: pdir}.OpenWriter(name, offset, perm)
+	return (&fsFileOps{rootDir: pdir}).OpenWriter(name, offset, perm)
 }
 
 func (a *androidFileOps) Remove(name string) error {
@@ -110,21 +112,80 @@ func (a *androidFileOps) Remove(name string) error {
 	if err != nil {
 		return err
 	}
-	return fsFileOps{rootDir: pdir}.Remove(name)
+	return (&fsFileOps{rootDir: pdir}).Remove(name)
 }
 
 func (a *androidFileOps) Rename(oldPath, newName string) (string, error) {
+	if filepath.IsAbs(newName) || strings.ContainsRune(newName, os.PathSeparator) {
+		return "", fmt.Errorf("invalid newName %q: must not be an absolute path or contain path separators", newName)
+	}
 	dir, err := a.resolve(true)
 	if err != nil {
 		return "", err
 	}
-	dst, err := fsFileOps{rootDir: dir}.Rename(oldPath, newName)
+	oldName, err := joinDir("", filepath.Base(oldPath))
+	if err != nil {
+		return "", fmt.Errorf("invalid oldPath %q: %w", oldPath, err)
+	}
+	if _, err := joinDir(dir, newName); err != nil {
+		return "", err
+	}
+	f := &fsFileOps{rootDir: dir}
+	root, err := f.root()
 	if err != nil {
 		return "", err
 	}
-	// Best-effort so files stay readable by Android apps even without FUSE permission overrides.
-	_ = os.Chmod(dst, 0o664)
-	return dst, nil
+	defer root.Close()
+
+	srcRel := filepath.Join(androidPartialDirName, oldName)
+	st, err := root.Stat(srcRel)
+	if err != nil {
+		return "", err
+	}
+	wantSize := st.Size()
+
+	dstName := newName
+	const maxRetries = 10
+	for range maxRetries {
+		renameMu.Lock()
+		fi, statErr := root.Stat(dstName)
+		if os.IsNotExist(statErr) {
+			err = root.Rename(srcRel, dstName)
+			renameMu.Unlock()
+			if err != nil {
+				return "", err
+			}
+			dst := filepath.Join(dir, dstName)
+			// Best-effort so files stay readable by Android apps even without FUSE permission overrides.
+			_ = os.Chmod(dst, 0o664)
+			return dst, nil
+		}
+		if statErr != nil {
+			renameMu.Unlock()
+			return "", statErr
+		}
+		gotSize := fi.Size()
+		renameMu.Unlock()
+
+		if gotSize == wantSize {
+			sumP, err := f.sha256File(srcRel)
+			if err != nil {
+				return "", err
+			}
+			sumD, err := f.sha256File(dstName)
+			if err != nil {
+				return "", err
+			}
+			if bytes.Equal(sumP[:], sumD[:]) {
+				if err := root.Remove(srcRel); err != nil {
+					return "", err
+				}
+				return filepath.Join(dir, dstName), nil
+			}
+		}
+		dstName = nextFilename(dstName)
+	}
+	return "", fmt.Errorf("too many retries trying to rename %q to %q", oldPath, newName)
 }
 
 func (a *androidFileOps) ListFiles() ([]string, error) {
@@ -135,7 +196,7 @@ func (a *androidFileOps) ListFiles() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	files, err := fsFileOps{rootDir: pdir}.ListFiles()
+	files, err := (&fsFileOps{rootDir: pdir}).ListFiles()
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +215,7 @@ func (a *androidFileOps) Stat(name string) (fs.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fsFileOps{rootDir: pdir}.Stat(name)
+	return (&fsFileOps{rootDir: pdir}).Stat(name)
 }
 
 func (a *androidFileOps) OpenReader(name string) (io.ReadCloser, error) {
@@ -162,5 +223,5 @@ func (a *androidFileOps) OpenReader(name string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fsFileOps{rootDir: pdir}.OpenReader(name)
+	return (&fsFileOps{rootDir: pdir}).OpenReader(name)
 }

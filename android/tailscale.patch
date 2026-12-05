@@ -1,8 +1,8 @@
 diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
-index 1b0ee60..4002d3b 100644
+index 2df7ed8..6b26c63 100644
 --- a/cmd/tailscaled/tailscaled.go
 +++ b/cmd/tailscaled/tailscaled.go
-@@ -836,0 +837,7 @@ func handleSubnetsInNetstack() bool {
+@@ -837,0 +838,7 @@ func handleSubnetsInNetstack() bool {
 +	if runtime.GOOS == "linux" {
 +		// Android has no IP forwarding or forwarded-traffic routes, so handle
 +		// exit-node and subnet traffic in netstack via local sockets instead.
@@ -19,18 +19,18 @@ index 76054ef..22ac32e 100644
 +		return
 +	}
 diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
-index 519c5ae..2f71ec6 100644
+index 014611a..97d4c36 100644
 --- a/ipn/ipnlocal/local.go
 +++ b/ipn/ipnlocal/local.go
-@@ -250,0 +251,2 @@ type LocalBackend struct {
+@@ -259,0 +260,2 @@ type LocalBackend struct {
 +	androidHostsDone chan struct{} // closed when the Android hosts sync exits
 +
-@@ -731,0 +734,2 @@ func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, lo
+@@ -778,0 +781,2 @@ func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, lo
 +	b.startAndroidHosts()
 +
-@@ -1401,0 +1406 @@ func (b *LocalBackend) shutdown() {
+@@ -1428,0 +1433 @@ func (b *LocalBackend) shutdown() {
 +	b.shutdownAndroidHosts()
-@@ -8356,0 +8362,3 @@ func (b *LocalBackend) updateSELinuxHealthWarning() {
+@@ -8683,0 +8689,3 @@ func (b *LocalBackend) updateSELinuxHealthWarning() {
 +	if _, err := os.Stat("/dev/__properties__"); err == nil {
 +		return
 +	}
@@ -44,24 +44,24 @@ index 392b64b..5f8c3e9 100644
 +		return NewNoopManager()
 +	}
 diff --git a/net/dns/resolver/tsdns.go b/net/dns/resolver/tsdns.go
-index 3e22a83..6a8d453 100644
+index 5a79143..350bee1 100644
 --- a/net/dns/resolver/tsdns.go
 +++ b/net/dns/resolver/tsdns.go
-@@ -491,0 +492,13 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
-+	if runtime.GOOS == "linux" && net.DefaultResolver.Dial != nil {
-+		// Android has no /etc/resolv.conf, so forward raw peer DNS queries
-+		// through feature/androiddns's framed net.DefaultResolver.Dial hook.
-+		if _, err := os.Stat("/dev/__properties__"); err == nil {
-+			ans, err := queryViaResolverDial(ctx, net.DefaultResolver.Dial, q)
-+			if err != nil {
-+				metricDNSExitProxyErrorForward.Add(1)
-+				return nil, err
+@@ -532,0 +533,13 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
++		if runtime.GOOS == "linux" && net.DefaultResolver.Dial != nil {
++			// Android has no /etc/resolv.conf, so forward raw peer DNS queries
++			// through feature/androiddns's framed net.DefaultResolver.Dial hook.
++			if _, err := os.Stat("/dev/__properties__"); err == nil {
++				ans, err := queryViaResolverDial(ctx, net.DefaultResolver.Dial, q)
++				if err != nil {
++					metricDNSExitProxyErrorForward.Add(1)
++					return nil, err
++				}
++				return ans, nil
 +			}
-+			return ans, nil
 +		}
-+	}
 +
-@@ -542,0 +556,35 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
+@@ -572,0 +586,35 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
 +func queryViaResolverDial(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), q []byte) ([]byte, error) {
 +	if len(q) > 0xffff {
 +		return nil, errors.New("DNS query too large")
@@ -98,18 +98,18 @@ index 3e22a83..6a8d453 100644
 +}
 +
 diff --git a/ssh/tailssh/incubator.go b/ssh/tailssh/incubator.go
-index 9d397fa..d1bac6d 100644
+index 7f57271..7374133 100644
 --- a/ssh/tailssh/incubator.go
 +++ b/ssh/tailssh/incubator.go
-@@ -549,0 +550,3 @@ func shouldAttemptLoginShell(dlogf logger.Logf, ia incubatorArgs) bool {
+@@ -553,0 +554,3 @@ func shouldAttemptLoginShell(dlogf logger.Logf, ia incubatorArgs) bool {
 +	if isAndroid() {
 +		return false
 +	}
-@@ -1181,0 +1185,3 @@ func (ss *sshSession) startWithPTY(envFile *os.File) (ptyFile, tty *os.File, err
+@@ -1185,0 +1189,3 @@ func (ss *sshSession) startWithPTY(envFile *os.File) (ptyFile, tty *os.File, err
 +	if err := androidPTYAllowed(); err != nil {
 +		return nil, nil, err
 +	}
-@@ -1255,0 +1262 @@ func (ss *sshSession) startWithPTY(envFile *os.File) (ptyFile, tty *os.File, err
+@@ -1259,0 +1266 @@ func (ss *sshSession) startWithPTY(envFile *os.File) (ptyFile, tty *os.File, err
 +	chownAndroidPTY(tty, ss.conn.localUser)
 diff --git a/ssh/tailssh/process_unix.go b/ssh/tailssh/process_unix.go
 index 70df04b..72cc512 100644
@@ -206,15 +206,15 @@ index d42c8fb..db4601e 100644
 +			}
 +		}
 diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
-index c8b31d0..8fbc591 100644
+index 0d23572..ca59402 100644
 --- a/wgengine/router/osrouter/router_linux.go
 +++ b/wgengine/router/osrouter/router_linux.go
-@@ -1651,0 +1652,4 @@ func ipRules() []netlink.Rule {
+@@ -1658,0 +1659,4 @@ func ipRules() []netlink.Rule {
 +	// Android keeps default routes in per-network tables, not main or default.
 +	if _, err := os.Stat("/dev/__properties__"); err == nil {
 +		return ubntIPRules
 +	}
-@@ -1702,0 +1707,3 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
+@@ -1709,0 +1714,3 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
 +			if rule.Invert {
 +				args = append(args, "not")
 +			}
