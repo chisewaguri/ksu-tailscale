@@ -3,6 +3,17 @@ Native Tailscale daemon for KernelSU, APatch, and Magisk, with MagicDNS alongsid
 
 ### Changelog
 
+### v1.1.0
+
+> Exit nodes now work on mobile data and for devices on your hotspot. Runs Tailscale 1.106.4.
+
+#### Module
+- fix websites not loading for up to a minute after turning on an exit node
+- fix exit nodes on mobile data, where some traffic skipped the exit node
+- send hotspot and USB tethering traffic through the exit node. Hardware tethering offload pauses while an exit node is on, which can lower hotspot speed, and comes back when you turn the exit node off
+- restore Tailscale's routing and firewall rules when Android resets them
+- update Tailscale to 1.106.4
+
 ### v1.0.0
 
 > First release. Runs Tailscale 1.104.7 with a WebUI, MagicDNS device names, exit nodes, Taildrop, and Tailscale SSH.

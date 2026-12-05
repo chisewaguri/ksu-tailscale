@@ -51,7 +51,7 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 
 root = Path.cwd()
-with ZipFile(root / 'ksu-tailscale-1.0.0.zip', 'w', ZIP_DEFLATED) as archive:
+with ZipFile(root / 'ksu-tailscale-1.1.0.zip', 'w', ZIP_DEFLATED) as archive:
     for directory in (root / 'module', root / 'build/bin'):
         for path in sorted(directory.rglob('*')):
             if path.is_file():

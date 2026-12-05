@@ -1,7 +1,7 @@
 id=ksu-tailscale
 name=KernelSU Tailscale
-version=v1.0.0
-versionCode=1
+version=v1.1.0
+versionCode=2
 author=chisewaguri
 description=Native tailscaled daemon with MagicDNS, Tailscale SSH, and Taildrop
 updateJson=https://raw.githubusercontent.com/chisewaguri/ksu-tailscale/main/update.json
