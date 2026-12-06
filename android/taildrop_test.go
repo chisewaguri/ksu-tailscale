@@ -197,7 +197,7 @@ func TestAndroidTaildropResumeAndFallback(t *testing.T) {
 		if err := os.MkdirAll(taildropDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"report.pdf", "report.pdf.deleted", "user.partial"} {
+		for _, name := range []string{"report.pdf", "report.pdf.deleted", "notes.txt"} {
 			if err := os.WriteFile(filepath.Join(taildropDir, name), []byte("keep"), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -233,7 +233,7 @@ func TestAndroidTaildropResumeAndFallback(t *testing.T) {
 		if queued != 0 {
 			t.Fatalf("deleter queued %d user files, want 0", queued)
 		}
-		for _, name := range []string{"report.pdf", "report.pdf.deleted", "user.partial"} {
+		for _, name := range []string{"report.pdf", "report.pdf.deleted", "notes.txt"} {
 			if _, err := os.Stat(filepath.Join(taildropDir, name)); err != nil {
 				t.Fatalf("user file %q should not be deleted by startup cleanup: %v", name, err)
 			}

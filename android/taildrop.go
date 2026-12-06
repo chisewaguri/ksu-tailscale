@@ -6,9 +6,6 @@
 package taildrop
 
 import (
-	"bytes"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -16,8 +13,6 @@ import (
 	"runtime"
 	"strings"
 )
-
-const androidPartialDirName = ".partial"
 
 // Android mounts primary shared storage under /storage/emulated/0 in the global
 // mount namespace after the user unlocks the phone. /sdcard is a fallback for
@@ -38,190 +33,106 @@ func (e *Extension) setAndroidFileOps() bool {
 	return true
 }
 
-// androidFileOps resolves Android's Download/Taildrop folder lazily on each
-// operation so boot-time daemon startup before first unlock never disables
-// Taildrop or creates directories under an unmounted /storage mountpoint.
+// androidFileOps saves files to Download/Taildrop through fsFileOps. It finds
+// the folder on each call because tailscaled starts at boot, before the user
+// unlocks the phone and shared storage is mounted.
 type androidFileOps struct {
 	downloadDirs []string
 }
 
-func ensureDir(path string, perm os.FileMode, create bool) error {
-	if create {
-		if err := os.Mkdir(path, perm); err == nil {
-			// tailscaled inherits umask 077, which Mkdir applies. FUSE ignores it.
-			_ = os.Chmod(path, perm)
-		} else if !os.IsExist(err) {
-			return err
-		}
-	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		if !create && os.IsNotExist(err) {
-			return os.ErrNotExist
-		}
-		return err
-	}
-	if !fi.IsDir() {
-		return ErrNotAccessible
-	}
-	return nil
-}
-
-func (a *androidFileOps) resolve(create bool) (string, error) {
+// files returns fsFileOps for Download/Taildrop. When create is false and the
+// folder does not exist, it returns os.ErrNotExist without creating anything,
+// so a locked phone never gets directories under an unmounted /storage.
+func (a *androidFileOps) files(create bool) (*fsFileOps, error) {
 	for _, parent := range a.downloadDirs {
-		fi, err := os.Stat(parent)
-		if err != nil || !fi.IsDir() {
+		if fi, err := os.Stat(parent); err != nil || !fi.IsDir() {
 			continue
 		}
 		dir := filepath.Join(parent, "Taildrop")
-		if err := ensureDir(dir, 0o775, create); err != nil {
-			return "", err
+		if create {
+			if err := os.Mkdir(dir, 0o775); err == nil {
+				// tailscaled runs with umask 077, so apps could not open the folder.
+				_ = os.Chmod(dir, 0o775)
+			} else if !os.IsExist(err) {
+				return nil, err
+			}
 		}
-		return dir, nil
+		fi, err := os.Stat(dir)
+		if err != nil {
+			return nil, err
+		}
+		if !fi.IsDir() {
+			return nil, ErrNotAccessible
+		}
+		return &fsFileOps{rootDir: dir}, nil
 	}
 	if create {
-		return "", ErrNotAccessible
+		return nil, ErrNotAccessible
 	}
-	return "", os.ErrNotExist
-}
-
-// partialDir isolates in-flight .partial files under Download/Taildrop/.partial
-// so upstream fileDeleter never scans or removes user files in Download/Taildrop.
-func (a *androidFileOps) partialDir(create bool) (string, error) {
-	dir, err := a.resolve(create)
-	if err != nil {
-		return "", err
-	}
-	pdir := filepath.Join(dir, androidPartialDirName)
-	if err := ensureDir(pdir, 0o700, create); err != nil {
-		return "", err
-	}
-	return pdir, nil
+	return nil, os.ErrNotExist
 }
 
 func (a *androidFileOps) OpenWriter(name string, offset int64, perm os.FileMode) (io.WriteCloser, string, error) {
-	pdir, err := a.partialDir(true)
+	f, err := a.files(true)
 	if err != nil {
 		return nil, "", err
 	}
-	return (&fsFileOps{rootDir: pdir}).OpenWriter(name, offset, perm)
-}
-
-func (a *androidFileOps) Remove(name string) error {
-	pdir, err := a.partialDir(false)
-	if err != nil {
-		return err
-	}
-	return (&fsFileOps{rootDir: pdir}).Remove(name)
+	return f.OpenWriter(name, offset, perm)
 }
 
 func (a *androidFileOps) Rename(oldPath, newName string) (string, error) {
-	if filepath.IsAbs(newName) || strings.ContainsRune(newName, os.PathSeparator) {
-		return "", fmt.Errorf("invalid newName %q: must not be an absolute path or contain path separators", newName)
-	}
-	dir, err := a.resolve(true)
+	f, err := a.files(true)
 	if err != nil {
 		return "", err
 	}
-	oldName, err := joinDir("", filepath.Base(oldPath))
-	if err != nil {
-		return "", fmt.Errorf("invalid oldPath %q: %w", oldPath, err)
+	path, err := f.Rename(oldPath, newName)
+	if err == nil {
+		// tailscaled runs with umask 077, so apps could not open the file.
+		_ = os.Chmod(path, 0o664)
 	}
-	if _, err := joinDir(dir, newName); err != nil {
-		return "", err
-	}
-	f := &fsFileOps{rootDir: dir}
-	root, err := f.root()
-	if err != nil {
-		return "", err
-	}
-	defer root.Close()
-
-	srcRel := filepath.Join(androidPartialDirName, oldName)
-	st, err := root.Stat(srcRel)
-	if err != nil {
-		return "", err
-	}
-	wantSize := st.Size()
-
-	dstName := newName
-	const maxRetries = 10
-	for range maxRetries {
-		renameMu.Lock()
-		fi, statErr := root.Stat(dstName)
-		if os.IsNotExist(statErr) {
-			err = root.Rename(srcRel, dstName)
-			renameMu.Unlock()
-			if err != nil {
-				return "", err
-			}
-			dst := filepath.Join(dir, dstName)
-			// Best-effort so files stay readable by Android apps even without FUSE permission overrides.
-			_ = os.Chmod(dst, 0o664)
-			return dst, nil
-		}
-		if statErr != nil {
-			renameMu.Unlock()
-			return "", statErr
-		}
-		gotSize := fi.Size()
-		renameMu.Unlock()
-
-		if gotSize == wantSize {
-			sumP, err := f.sha256File(srcRel)
-			if err != nil {
-				return "", err
-			}
-			sumD, err := f.sha256File(dstName)
-			if err != nil {
-				return "", err
-			}
-			if bytes.Equal(sumP[:], sumD[:]) {
-				if err := root.Remove(srcRel); err != nil {
-					return "", err
-				}
-				return filepath.Join(dir, dstName), nil
-			}
-		}
-		dstName = nextFilename(dstName)
-	}
-	return "", fmt.Errorf("too many retries trying to rename %q to %q", oldPath, newName)
+	return path, err
 }
 
+// ListFiles returns only .partial files. The startup cleanup deletes every
+// listed .deleted file and its original, and this folder holds the user's files.
 func (a *androidFileOps) ListFiles() ([]string, error) {
-	pdir, err := a.partialDir(false)
-	if errors.Is(err, os.ErrNotExist) {
+	f, err := a.files(false)
+	if os.IsNotExist(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	files, err := (&fsFileOps{rootDir: pdir}).ListFiles()
-	if err != nil {
-		return nil, err
-	}
-	filtered := files[:0]
-	for _, name := range files {
-		if strings.HasSuffix(name, deletedSuffix) {
-			continue
+	names, err := f.ListFiles()
+	partials := names[:0]
+	for _, name := range names {
+		if strings.HasSuffix(name, partialSuffix) {
+			partials = append(partials, name)
 		}
-		filtered = append(filtered, name)
 	}
-	return filtered, nil
+	return partials, err
+}
+
+func (a *androidFileOps) Remove(name string) error {
+	f, err := a.files(false)
+	if err != nil {
+		return err
+	}
+	return f.Remove(name)
 }
 
 func (a *androidFileOps) Stat(name string) (fs.FileInfo, error) {
-	pdir, err := a.partialDir(false)
+	f, err := a.files(false)
 	if err != nil {
 		return nil, err
 	}
-	return (&fsFileOps{rootDir: pdir}).Stat(name)
+	return f.Stat(name)
 }
 
 func (a *androidFileOps) OpenReader(name string) (io.ReadCloser, error) {
-	pdir, err := a.partialDir(false)
+	f, err := a.files(false)
 	if err != nil {
 		return nil, err
 	}
-	return (&fsFileOps{rootDir: pdir}).OpenReader(name)
+	return f.OpenReader(name)
 }
