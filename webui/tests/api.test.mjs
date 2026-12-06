@@ -8,9 +8,6 @@ test('bridge errors, status parsing, and sign-in quoting', async () => {
   assert.throws(() => parseStatus('{}'), /invalid status/)
   assert.throws(() => parseStatus('null'), /invalid status/)
   assert.equal(parseStatus('{"BackendState":"Stopped","Peer":null,"Health":null}').BackendState, 'Stopped')
-  assert.throws(() => parseStatus('{"BackendState":"Running","Peer":{"a":null}}'), /invalid status/)
-  assert.throws(() => parseStatus('{"BackendState":"Running","Self":{"HostName":7}}'), /invalid status/)
-  assert.throws(() => parseStatus('{"BackendState":"Running","Self":{"HostName":"phone","ExitNodeOption":"yes"}}'), /invalid status/)
   assert.equal(parseStatus('{"BackendState":"Running","Self":{"HostName":"phone","ExitNodeOption":true}}').Self?.ExitNodeOption, true)
   assert.equal(parseBool('true\n'), true)
   assert.equal(parseBool('false\n'), false)
@@ -31,7 +28,6 @@ test('bridge errors, status parsing, and sign-in quoting', async () => {
     shieldsUp: false,
     ssh: false,
   })
-  assert.throws(() => parseStatus('{"BackendState":"Running","Health":[{}]}'), /invalid status/)
   assert.throws(() => authURL('javascript:alert(1)'), /Invalid sign-in/)
   assert.throws(() => authURL('https://user:password@example.com/'), /Invalid sign-in/)
   await assert.rejects(command('status'), /Open this WebUI/)

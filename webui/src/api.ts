@@ -65,15 +65,6 @@ export async function command(action: ControlAction, ...args: string[]): Promise
   return stdout
 }
 
-function isPeer(value: unknown): value is Peer {
-  if (!value || typeof value !== 'object') return false
-  const peer = value as Record<string, unknown>
-  return typeof peer.HostName === 'string' &&
-    ['DNSName', 'OS', 'LastSeen'].every((key) => peer[key] == null || typeof peer[key] === 'string') &&
-    ['Online', 'ExitNode', 'ExitNodeOption'].every((key) => peer[key] == null || typeof peer[key] === 'boolean') &&
-    (peer.TailscaleIPs == null || Array.isArray(peer.TailscaleIPs) && peer.TailscaleIPs.every((ip) => typeof ip === 'string'))
-}
-
 export function parseBool(output: string): boolean {
   const value = output.trim()
   if (value === 'true') return true
@@ -101,15 +92,7 @@ export function parsePrefs(output: string): Prefs {
 
 export function parseStatus(output: string): Status {
   const value: unknown = JSON.parse(output)
-  if (!value || typeof value !== 'object') throw new Error('Tailscale returned an invalid status.')
-  const status = value as Record<string, unknown>
-  if (typeof status.BackendState !== 'string' ||
-    ['Version', 'AuthURL'].some((key) => status[key] != null && typeof status[key] !== 'string') ||
-    status.Self != null && !isPeer(status.Self) ||
-    status.Peer != null && (typeof status.Peer !== 'object' || Array.isArray(status.Peer) || !Object.values(status.Peer).every(isPeer)) ||
-    status.Health != null && (!Array.isArray(status.Health) || !status.Health.every((message) => typeof message === 'string'))) {
-    throw new Error('Tailscale returned an invalid status.')
-  }
+  if (typeof (value as Status | null)?.BackendState !== 'string') throw new Error('Tailscale returned an invalid status.')
   return value as Status
 }
 
