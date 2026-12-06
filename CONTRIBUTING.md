@@ -29,8 +29,9 @@ The WebUI and CLI share one daemon over `/data/adb/tailscale/tailscaled.sock`. [
 ```sh
 sh /data/adb/modules/ksu-tailscale/ctl.sh status|prefs|connect|disconnect|start|stop|log
 sh /data/adb/modules/ksu-tailscale/ctl.sh rename NAME
-sh /data/adb/modules/ksu-tailscale/ctl.sh exit-node [NODE]
-sh /data/adb/modules/ksu-tailscale/ctl.sh advertise-exit-node|exit-node-allow-lan-access|accept-routes|shields-up|ssh|keep-awake [on|off]
+sh /data/adb/modules/ksu-tailscale/ctl.sh exit-node NODE
+sh /data/adb/modules/ksu-tailscale/ctl.sh keep-awake [on|off]
+sh /data/adb/modules/ksu-tailscale/ctl.sh advertise-exit-node|exit-node-allow-lan-access|accept-routes|shields-up|ssh on|off
 ```
 
 Connecting changes only the running and DNS preferences, so settings changed through the CLI stay as they are. On first connect, the device is named after the phone, because Android reports `localhost`.

@@ -131,24 +131,6 @@ case "$1" in
         printf '{}\n'
         exit 0
         ;;
-    advertise-exit-node|ssh|exit-node-allow-lan-access|accept-routes|shields-up)
-        if [ $# -eq 1 ]; then
-            if running; then
-                exec "$TS/bin/tailscale" get "$1"
-            fi
-            printf 'false\n'
-            exit 0
-        fi
-        ;;
-    exit-node)
-        if [ $# -eq 1 ]; then
-            if running; then
-                exec "$TS/bin/tailscale" get exit-node
-            fi
-            printf '\n'
-            exit 0
-        fi
-        ;;
     keep-awake)
         if [ $# -eq 1 ]; then
             if [ -f "$KEEP_AWAKE" ]; then
@@ -160,8 +142,8 @@ case "$1" in
         fi
         ;;
     log) [ ! -f "$TS/tailscaled.log" ] || tail -n 100 "$TS/tailscaled.log"; exit 0 ;;
-    start|stop|connect|disconnect|rename) ;;
-    *) fail "Usage: $0 start|stop|status|prefs|connect|disconnect|log|rename NAME|exit-node [NODE]|advertise-exit-node|exit-node-allow-lan-access|accept-routes|shields-up|ssh|keep-awake [on|off]" ;;
+    start|stop|connect|disconnect|rename|exit-node|advertise-exit-node|ssh|exit-node-allow-lan-access|accept-routes|shields-up) ;;
+    *) fail "Usage: $0 start|stop|status|prefs|connect|disconnect|log|rename NAME|exit-node NODE|keep-awake [on|off]|advertise-exit-node|exit-node-allow-lan-access|accept-routes|shields-up|ssh on|off" ;;
 esac
 mkdir -p "$TS" || fail "Could not create state directory"
 chmod 700 "$TS"
@@ -197,7 +179,7 @@ case "$1" in
         [ $# -eq 2 ] || fail "Usage: $0 $1 [on|off]"
         set_bool "$1" "$2" ;;
     exit-node)
-        [ $# -eq 2 ] || fail "Usage: $0 exit-node [NODE]"
+        [ $# -eq 2 ] || fail "Usage: $0 exit-node NODE"
         running || fail "Start the daemon first"
         "$TS/bin/tailscale" set --exit-node="$2" ;;
     keep-awake)
