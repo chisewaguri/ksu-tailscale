@@ -21,7 +21,7 @@ Runs Tailscale as a root daemon on Android without using Android's VPN slot. Mag
 ## Usage
 
 1. Flash the ZIP from [Releases](https://github.com/chisewaguri/ksu-tailscale/releases/latest). Reboot unless your KernelSU build supports hot install.
-2. Open the WebUI from the module page on KernelSU and APatch, or tap **Action** on Magisk to open [KsuWebUIStandalone](https://github.com/KOWX712/KsuWebUIStandalone) or [WebUI X](https://github.com/MMRLApp/WebUI-X-Portable) (installs KsuWebUIStandalone if neither is installed).
+2. Open the WebUI from the module page on KernelSU and APatch, or tap **Action** on Magisk to open [KsuWebUIStandalone](https://github.com/KOWX712/KsuWebUIStandalone) or [WebUI X](https://github.com/MMRLApp/WebUI-X-Portable) (opens the KsuWebUIStandalone download page if neither is installed).
 3. Turn on the switch at the top and sign in through your browser.
 
 Incoming Taildrop files save to `Download/Taildrop`. Root shells also get the `tailscale` command.
