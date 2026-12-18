@@ -8,7 +8,12 @@ Building requires a POSIX shell, Git, Go, pnpm, Python 3, and Node.js `^22.18.0`
 sh build.sh
 ```
 
-The script fetches Tailscale 1.106.4 at a pinned revision into `build/source` and applies [android/tailscale.patch](android/tailscale.patch). The patch adds routing for Android's per-network route tables, userspace netstack handling for exit-node traffic and DNS on Android, direct Taildrop saves to `Download/Taildrop`, Android Tailscale SSH (`root` and `shell`), and the hosts file sync. The Android-specific code in [android/](android/) joins the build through a Go overlay, so the checkout stays clean. The script runs the Go and WebUI tests, builds stripped arm and arm64 binaries without the system tray or the upstream web client, then writes `ksu-tailscale-<version>.zip`.
+The script fetches Tailscale 1.106.4 at a pinned revision into `build/source` and applies [android/tailscale.patch](android/tailscale.patch). The patch adds routing for Android's per-network route tables, userspace netstack handling for exit-node traffic and DNS on Android, direct Taildrop saves to `Download/Taildrop`, Android Tailscale SSH (`root` and `shell`), and the hosts file sync. The Android-specific code in [android/](android/) joins the build through a Go overlay, so the checkout stays clean. The script runs the Go and WebUI tests, builds stripped arm, arm64, x86, and x86_64 binaries without the system tray or the upstream web client, then writes `ksu-tailscale-<version>.zip`.
+
+## Releases and nightly builds
+
+- Pushing a `v*` tag builds the ZIP and opens a draft release.
+- Every push to `main` replaces the `nightly` pre-release.
 
 ## WebUI
 
