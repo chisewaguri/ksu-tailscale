@@ -55,7 +55,9 @@ start() {
         ln -s /dev/tun /dev/net/tun || fail "Could not expose the TUN device"
     fi
     [ -c /dev/net/tun ] || fail "Kernel TUN device is unavailable"
-    launch_daemon "$TS/bin/tailscaled" --statedir="$TS" --socket="$TS/tailscaled.sock" --tun=tailscale0 </dev/null >"$TS/tailscaled.log" 2>&1 9>&- &
+    : > "$TS/tailscaled.log"
+    # tailscaled truncates this log when it grows, so it has to be opened for append.
+    launch_daemon "$TS/bin/tailscaled" --statedir="$TS" --socket="$TS/tailscaled.sock" --tun=tailscale0 </dev/null >>"$TS/tailscaled.log" 2>&1 9>&- &
     pid=$!
     printf '%s\n' "$pid" > "$PIDFILE" || { kill "$pid"; fail "Could not record daemon PID"; }
     for _ in 1 2 3 4 5 6 7 8 9 10; do

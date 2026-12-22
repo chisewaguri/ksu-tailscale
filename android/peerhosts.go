@@ -39,6 +39,7 @@ func (b *LocalBackend) startAndroidHosts() {
 		return
 	}
 	b.startAndroidWakelock()
+	go b.runAndroidLogCap(b.ctx)
 	raw, err := os.ReadFile(androidHostsTargetFile)
 	target := strings.TrimSpace(string(raw))
 	if err != nil || target == "" {

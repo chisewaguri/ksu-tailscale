@@ -23,6 +23,8 @@ ipn/ipnlocal/peerhosts_stub.go=peerhosts_stub.go
 ipn/ipnlocal/peerhosts_test.go=peerhosts_test.go
 ipn/ipnlocal/android_wakelock.go=wakelock.go
 ipn/ipnlocal/android_wakelock_test.go=wakelock_test.go
+ipn/ipnlocal/android_logcap.go=logcap.go
+ipn/ipnlocal/android_logcap_test.go=logcap_test.go
 ipn/ipnlocal/android_tether_routes.go=tether_routes.go
 ipn/ipnlocal/android_tether_routes_test.go=tether_routes_test.go
 net/dns/resolver/android_exitnode_test.go=exitnode_dns_test.go
@@ -45,7 +47,7 @@ for entry in $overlay; do
 done > build/overlay.json
 printf '}}\n' >> build/overlay.json
 for spec in \
-    'ipn/ipnlocal:^TestAndroid(Hosts|Wakelock|Tether)' \
+    'ipn/ipnlocal:^TestAndroid(Hosts|Wakelock|LogCap|Tether)' \
     'net/dns/resolver:^TestAndroidExitNode' \
     'feature/taildrop:^TestAndroidTaildrop' \
     'util/osuser:^TestAndroidSSH' \
