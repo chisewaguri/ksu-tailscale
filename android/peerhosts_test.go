@@ -140,6 +140,19 @@ func TestAndroidHostsWatch(t *testing.T) {
 			t.Fatalf("write %d: no change seen", i)
 		}
 	}
+
+	time.Sleep(1500 * time.Millisecond)
+	for len(changed) > 0 {
+		<-changed
+	}
+	if err := writeAndroidHosts(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+		t.Fatal("a sync with nothing to change triggered the watch")
+	case <-time.After(500 * time.Millisecond):
+	}
 }
 
 func TestAndroidHostsShutdown(t *testing.T) {

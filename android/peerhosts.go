@@ -8,7 +8,6 @@ package ipnlocal
 import (
 	"bytes"
 	"context"
-	"io"
 	"net/netip"
 	"os"
 	"slices"
@@ -165,22 +164,15 @@ func bindhostsBusy() bool {
 }
 
 // writeAndroidHosts replaces the marked block in path with entries. It
-// rewrites the file in place because a bind mount pins the inode.
+// rewrites the file in place because a bind mount pins the inode, and opens it
+// for writing only on a change because closing it triggers watchAndroidHosts.
 func writeAndroidHosts(path string, entries []androidHostEntry) error {
-	flag := os.O_RDWR
-	if len(entries) > 0 {
-		flag |= os.O_CREATE
-	}
-	f, err := os.OpenFile(path, flag, 0o644)
+	old, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	old, err := io.ReadAll(f)
-	if err != nil {
+		if len(entries) == 0 {
+			return nil
+		}
+	} else if err != nil {
 		return err
 	}
 	if len(old) == 0 && len(entries) > 0 {
@@ -191,11 +183,7 @@ func writeAndroidHosts(path string, entries []androidHostEntry) error {
 	if bytes.Equal(updated, old) {
 		return nil
 	}
-	if err := f.Truncate(0); err != nil {
-		return err
-	}
-	_, err = f.WriteAt(updated, 0)
-	return err
+	return os.WriteFile(path, updated, 0o644)
 }
 
 func renderAndroidHosts(old []byte, entries []androidHostEntry) []byte {
