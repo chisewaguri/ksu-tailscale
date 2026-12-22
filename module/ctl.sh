@@ -48,6 +48,27 @@ launch_daemon() {
     exec "$@"
 }
 
+# Restarts tailscaled when it dies, until stop removes the PID file or another
+# start replaces it. The first delay must outlast stop's one-second poll.
+supervise() {
+    trap '' HUP
+    # Redirecting the call instead would leave copies of the lock and the caller's output open.
+    exec </dev/null >/dev/null 2>&1 9>&-
+    delay=5
+    while :; do
+        # tailscaled truncates this log when it grows, so it has to be opened for append.
+        launch_daemon "$TS/bin/tailscaled" --statedir="$TS" --socket="$TS/tailscaled.sock" --tun=tailscale0 >>"$TS/tailscaled.log" 2>&1 &
+        pid=$!
+        printf '%s\n' "$pid" > "$PIDFILE" || { kill "$pid"; return; }
+        wait "$pid"
+        code=$?
+        sleep "$delay"
+        [ "$(cat "$PIDFILE" 2>/dev/null)" = "$pid" ] || return
+        printf 'tailscaled exited with code %s, restarting\n' "$code" >> "$TS/tailscaled.log"
+        [ "$delay" -ge 300 ] || delay=$((delay * 2))
+    done
+}
+
 start() {
     running && return 0
     if [ ! -e /dev/net/tun ] && [ -c /dev/tun ]; then
@@ -55,14 +76,12 @@ start() {
         ln -s /dev/tun /dev/net/tun || fail "Could not expose the TUN device"
     fi
     [ -c /dev/net/tun ] || fail "Kernel TUN device is unavailable"
+    rm -f "$PIDFILE"
     : > "$TS/tailscaled.log"
-    # tailscaled truncates this log when it grows, so it has to be opened for append.
-    launch_daemon "$TS/bin/tailscaled" --statedir="$TS" --socket="$TS/tailscaled.sock" --tun=tailscale0 </dev/null >>"$TS/tailscaled.log" 2>&1 9>&- &
-    pid=$!
-    printf '%s\n' "$pid" > "$PIDFILE" || { kill "$pid"; fail "Could not record daemon PID"; }
+    supervise &
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         sleep 1
-        running || { tail -n 30 "$TS/tailscaled.log" >&2; return 1; }
+        running || { rm -f "$PIDFILE"; tail -n 30 "$TS/tailscaled.log" >&2; return 1; }
         "$TS/bin/tailscale" status --json >/dev/null 2>&1 && return 0
     done
     fail "Daemon did not become ready. Check its log."
@@ -94,6 +113,7 @@ stop() {
         fi
         running && fail "Daemon is still stopping. Its PID file has been kept."
     fi
+    rm -f "$PIDFILE" "$TS/tailscaled.sock"
     # tailscaled restores this on a clean exit. This catches a daemon that was killed.
     if [ -f "$TS/tether_offload_prev" ]; then
         prev=$(cat "$TS/tether_offload_prev")
@@ -102,7 +122,6 @@ stop() {
             *) settings put global tether_offload_disabled "$prev" >/dev/null 2>&1 ;;
         esac && rm -f "$TS/tether_offload_prev"
     fi
-    rm -f "$PIDFILE" "$TS/tailscaled.sock"
     prop=/data/adb/modules/ksu-tailscale/module.prop
     [ ! -f "$prop" ] || sed -i 's/^description=.*/description=status: stopped/' "$prop" 2>/dev/null || true
 }
