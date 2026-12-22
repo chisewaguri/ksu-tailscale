@@ -141,3 +141,26 @@ func TestAndroidHostsWatch(t *testing.T) {
 		}
 	}
 }
+
+func TestAndroidHostsShutdown(t *testing.T) {
+	b := newTestLocalBackend(t)
+	path := filepath.Join(t.TempDir(), "hosts")
+	if err := os.WriteFile(path, []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.androidHostsDone = make(chan struct{})
+	go func() {
+		defer close(b.androidHostsDone)
+		b.runAndroidHosts(b.ctx, path)
+	}()
+	done := make(chan struct{})
+	go func() {
+		b.Shutdown()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Shutdown is waiting for the hosts sync, which has not been canceled")
+	}
+}

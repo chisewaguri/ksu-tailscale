@@ -19,7 +19,7 @@ index 76054ef..22ac32e 100644
 +		return
 +	}
 diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
-index 014611a..5e763bd 100644
+index 014611a..a7cf32d 100644
 --- a/ipn/ipnlocal/local.go
 +++ b/ipn/ipnlocal/local.go
 @@ -259,0 +260,2 @@ type LocalBackend struct {
@@ -28,7 +28,7 @@ index 014611a..5e763bd 100644
 @@ -778,0 +781,2 @@ func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, lo
 +	b.startAndroidHosts()
 +
-@@ -1428,0 +1433 @@ func (b *LocalBackend) shutdown() {
+@@ -1453,0 +1458 @@ func (b *LocalBackend) shutdown() {
 +	b.shutdownAndroidHosts()
 @@ -3827,0 +3833 @@ func internalAndExternalInterfacesFrom(il netmon.InterfaceList, goos string) (in
 +	tetherIfaces := androidTetherInterfaces()
