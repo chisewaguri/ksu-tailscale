@@ -499,6 +499,13 @@ function App() {
                 onToggle={(want) => toggleSetting('accept-routes', want, 'Subnet routes enabled', 'Subnet routes disabled')}
               />
               <SettingSwitch
+                label="MagicDNS"
+                hint="Reach devices by name"
+                checked={prefs.acceptDNS}
+                disabled={busy || !running}
+                onToggle={(want) => toggleSetting('accept-dns', want, 'MagicDNS enabled', 'MagicDNS disabled')}
+              />
+              <SettingSwitch
                 label="Shields up"
                 hint="Block incoming connections"
                 checked={prefs.shieldsUp}

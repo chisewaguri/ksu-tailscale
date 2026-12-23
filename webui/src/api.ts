@@ -36,6 +36,7 @@ export type ControlAction =
   | 'advertise-exit-node'
   | 'exit-node-allow-lan-access'
   | 'accept-routes'
+  | 'accept-dns'
   | 'shields-up'
   | 'ssh'
   | 'keep-awake'
@@ -45,6 +46,7 @@ export interface Prefs {
   exitNodeConfigured: boolean
   exitNodeAllowLan: boolean
   acceptRoutes: boolean
+  acceptDNS: boolean
   shieldsUp: boolean
   ssh: boolean
 }
@@ -54,6 +56,7 @@ export const emptyPrefs: Prefs = {
   exitNodeConfigured: false,
   exitNodeAllowLan: false,
   acceptRoutes: false,
+  acceptDNS: true,
   shieldsUp: false,
   ssh: false,
 }
@@ -85,6 +88,7 @@ export function parsePrefs(output: string): Prefs {
     ),
     exitNodeAllowLan: Boolean(prefs.ExitNodeAllowLANAccess),
     acceptRoutes: Boolean(prefs.RouteAll),
+    acceptDNS: Boolean(prefs.CorpDNS),
     shieldsUp: Boolean(prefs.ShieldsUp),
     ssh: Boolean(prefs.RunSSH),
   }

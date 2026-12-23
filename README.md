@@ -13,7 +13,9 @@ Tailscale for rooted Android, as a KernelSU, APatch, or Magisk module. It leaves
 2. Open the WebUI in KernelSU or APatch, or tap Action on Magisk (needs [KsuWebUIStandalone](https://github.com/KOWX712/KsuWebUIStandalone) or [WebUI X](https://github.com/MMRLApp/WebUI-X-Portable)).
 3. Turn it on and sign in.
 
-Taildrop files go to `Download/Taildrop`. Split DNS and search domains don't work.
+MagicDNS names like `macbook` work even with Private DNS on, because they're written to the hosts file. Split DNS and search domains aren't supported.
+
+Taildrop files go to `Download/Taildrop`.
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes and [CONTRIBUTING.md](CONTRIBUTING.md) to build from source.
 

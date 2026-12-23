@@ -10,7 +10,7 @@ let delay = 0
 let failLog = false
 let failExitNode = false
 let failSSH = false
-let prefs = { AdvertiseRoutes: [], ExitNodeAllowLANAccess: false, RouteAll: false, ShieldsUp: false, RunSSH: false }
+let prefs = { AdvertiseRoutes: [], ExitNodeAllowLANAccess: false, RouteAll: false, CorpDNS: true, ShieldsUp: false, RunSSH: false }
 let keepAwake = false
 let connects = 0
 let signIns = 0
@@ -39,6 +39,9 @@ window.ksu = { exec(command, options, callback) {
       window[callback](0, '', '')
     } else if (command.includes(' accept-routes ')) {
       prefs = { ...prefs, RouteAll: command.endsWith(" 'on'") }
+      window[callback](0, '', '')
+    } else if (command.includes(' accept-dns ')) {
+      prefs = { ...prefs, CorpDNS: command.endsWith(" 'on'") }
       window[callback](0, '', '')
     } else if (command.includes(' shields-up ')) {
       prefs = { ...prefs, ShieldsUp: command.endsWith(" 'on'") }
@@ -187,12 +190,19 @@ try {
   await wait(() => prefs.AdvertiseRoutes.length === 0 && !exitSwitch.selected && document.querySelector('.notice')?.textContent === 'Exit node disabled', 'Exit node did not turn off')
   status = { ...status, Self: { ...status.Self, ExitNodeOption: false } }
 
-  // Accept subnet routes, Shields up, Tailscale SSH, Keep awake.
+  // Accept subnet routes, MagicDNS, Shields up, Tailscale SSH, Keep awake.
   const routesSwitch = switchByLabel('Accept subnet routes')
   routesSwitch.click()
   await wait(() => prefs.RouteAll && routesSwitch.selected, 'Accept subnet routes did not turn on')
   routesSwitch.click()
   await wait(() => !prefs.RouteAll && !routesSwitch.selected, 'Accept subnet routes did not turn off')
+
+  const dnsSwitch = switchByLabel('MagicDNS')
+  assert(dnsSwitch && !dnsSwitch.disabled && dnsSwitch.selected, 'MagicDNS should be on by default')
+  dnsSwitch.click()
+  await wait(() => !prefs.CorpDNS && !dnsSwitch.selected, 'MagicDNS did not turn off')
+  dnsSwitch.click()
+  await wait(() => prefs.CorpDNS && dnsSwitch.selected, 'MagicDNS did not turn on')
 
   const shieldsSwitch = switchByLabel('Shields up')
   shieldsSwitch.click()
@@ -263,7 +273,7 @@ try {
   window.history.back()
   await wait(() => !document.querySelector('dialog[open]') && document.querySelector('#device-heading'), 'Back did not close the open dialog on Overview')
   document.title = 'WebUI checks passed'
-  document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, no contact, sign in again, rename, exit nodes, settings page, turned on list, routes, shields, SSH, keep awake, devices, search, log recovery.'
+  document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, no contact, sign in again, rename, exit nodes, settings page, turned on list, routes, MagicDNS, shields, SSH, keep awake, devices, search, log recovery.'
 } catch (error) {
   document.title = 'WebUI checks failed'
   document.querySelector('#result').textContent = `WebUI checks failed: ${error.message} | ${window.commands.slice(-6).join(', ')} | ${document.querySelector('[role=alert]')?.textContent ?? ''}`

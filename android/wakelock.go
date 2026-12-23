@@ -113,8 +113,10 @@ func (b *LocalBackend) androidModuleDescription() string {
 	default:
 		parts = append(parts, "status: disconnected")
 	}
-	if mode := androidHostsMode(androidHostsTargetFile); mode != "" {
-		parts = append(parts, "hosts: "+mode)
+	if prefs := b.Prefs(); prefs.Valid() && prefs.CorpDNS() {
+		if mode := androidHostsMode(androidHostsTargetFile); mode != "" {
+			parts = append(parts, "hosts: "+mode)
+		}
 	}
 	return strings.Join(parts, " | ")
 }

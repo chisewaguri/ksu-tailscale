@@ -12,11 +12,12 @@ test('bridge errors, status parsing, and sign-in quoting', async () => {
   assert.equal(parseBool('true\n'), true)
   assert.equal(parseBool('false\n'), false)
   assert.throws(() => parseBool('maybe'), /invalid setting/)
-  assert.deepEqual(parsePrefs('{"AdvertiseRoutes":["0.0.0.0/0"],"ExitNodeID":"n123","ExitNodeAllowLANAccess":true,"RouteAll":true,"ShieldsUp":true,"RunSSH":true}'), {
+  assert.deepEqual(parsePrefs('{"AdvertiseRoutes":["0.0.0.0/0"],"ExitNodeID":"n123","ExitNodeAllowLANAccess":true,"RouteAll":true,"CorpDNS":true,"ShieldsUp":true,"RunSSH":true}'), {
     advertiseExitNode: true,
     exitNodeConfigured: true,
     exitNodeAllowLan: true,
     acceptRoutes: true,
+    acceptDNS: true,
     shieldsUp: true,
     ssh: true,
   })
@@ -25,6 +26,7 @@ test('bridge errors, status parsing, and sign-in quoting', async () => {
     exitNodeConfigured: false,
     exitNodeAllowLan: false,
     acceptRoutes: false,
+    acceptDNS: false,
     shieldsUp: false,
     ssh: false,
   })

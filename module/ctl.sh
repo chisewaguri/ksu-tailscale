@@ -163,8 +163,8 @@ case "$1" in
         fi
         ;;
     log) [ ! -f "$TS/tailscaled.log" ] || tail -n 100 "$TS/tailscaled.log"; exit 0 ;;
-    start|stop|connect|disconnect|rename|exit-node|advertise-exit-node|ssh|exit-node-allow-lan-access|accept-routes|shields-up) ;;
-    *) fail "Usage: $0 start|stop|status|prefs|connect|disconnect|log|rename NAME|exit-node NODE|keep-awake [on|off]|advertise-exit-node|exit-node-allow-lan-access|accept-routes|shields-up|ssh on|off" ;;
+    start|stop|connect|disconnect|rename|exit-node|advertise-exit-node|ssh|exit-node-allow-lan-access|accept-routes|accept-dns|shields-up) ;;
+    *) fail "Usage: $0 start|stop|status|prefs|connect|disconnect|log|rename NAME|exit-node NODE|keep-awake [on|off]|advertise-exit-node|exit-node-allow-lan-access|accept-routes|accept-dns|shields-up|ssh on|off" ;;
 esac
 mkdir -p "$TS" || fail "Could not create state directory"
 chmod 700 "$TS"
@@ -177,9 +177,9 @@ case "$1" in
     connect)
         start || exit 1
         ensure_hostname
-        # Edit only these preferences so reconnecting keeps settings changed through the CLI.
+        # Edit only this preference so reconnecting keeps the user's settings.
         "$TS/bin/tailscale" debug localapi PATCH /localapi/v0/prefs \
-            '{"WantRunning":true,"WantRunningSet":true,"CorpDNS":true,"CorpDNSSet":true}' >/dev/null || exit 1
+            '{"WantRunning":true,"WantRunningSet":true}' >/dev/null || exit 1
         state=$("$TS/bin/tailscale" status --json) || exit 1
         if printf '%s\n' "$state" | grep -q '"BackendState"[[:space:]]*:[[:space:]]*"NeedsLogin"'; then
             "$TS/bin/tailscale" debug localapi POST /localapi/v0/login-interactive >/dev/null || exit 1
@@ -196,7 +196,7 @@ case "$1" in
         [ -n "$2" ] || fail "Enter a device name"
         running || fail "Start the daemon first"
         "$TS/bin/tailscale" set --hostname="$2" ;;
-    advertise-exit-node|ssh|exit-node-allow-lan-access|accept-routes|shields-up)
+    advertise-exit-node|ssh|exit-node-allow-lan-access|accept-routes|accept-dns|shields-up)
         [ $# -eq 2 ] || fail "Usage: $0 $1 [on|off]"
         set_bool "$1" "$2" ;;
     exit-node)
