@@ -11,6 +11,7 @@ export interface Peer {
   OS?: string
   ExitNode?: boolean
   ExitNodeOption?: boolean
+  ShareeNode?: boolean
   LastSeen?: string
 }
 
@@ -127,7 +128,7 @@ export async function copyText(value: string): Promise<void> {
   document.body.append(field)
   try {
     field.select()
-    if (!document.execCommand('copy')) throw new Error('Could not copy. Touch and hold the text to copy it.')
+    if (!document.execCommand('copy')) throw new Error('Could not copy.')
   } finally {
     field.remove()
     if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })

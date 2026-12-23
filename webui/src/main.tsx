@@ -42,13 +42,13 @@ interface HistoryState { page?: Page; dialog?: DialogKind }
 
 const states: Record<string, { title: string; tone: Tone; hint?: string }> = {
   Running: { title: 'Connected', tone: 'good' },
-  Unreachable: { title: 'Server unreachable', tone: 'warn', hint: 'Open connections may still work. Removed this device? Turn Tailscale off and on to sign in.' },
+  Unreachable: { title: "Can't reach Tailscale", tone: 'warn', hint: 'Check your internet connection.' },
   DaemonStopped: { title: 'Disconnected', tone: 'off' },
   Stopped: { title: 'Disconnected', tone: 'off' },
   NeedsLogin: { title: 'Not signed in', tone: 'warn' },
-  NeedsMachineAuth: { title: 'Waiting for approval', tone: 'warn', hint: 'An admin has to approve this device in the Tailscale admin console.' },
+  NeedsMachineAuth: { title: 'Waiting for approval', tone: 'warn', hint: 'Approve this device in the Tailscale admin console, or ask your admin.' },
   Starting: { title: 'Connecting', tone: 'busy' },
-  NoState: { title: 'Starting', tone: 'busy' },
+  NoState: { title: 'Connecting', tone: 'busy' },
 }
 
 // Shared by the Settings page and the Settings row on the home page.
@@ -73,9 +73,9 @@ function Row({ label, value, warn, disabled, onClick }: { label: string; value?:
   </button>
 }
 
-function CopyRow({ label, value, disabled, onCopy }: { label: string; value: string; disabled: boolean; onCopy: (value: string, label: string) => void }) {
-  return <button className="row copy-row" disabled={disabled} onClick={() => onCopy(value, label)} aria-label={`Copy ${label} ${value}`}>
-    <span>{label}</span>
+function CopyRow({ label, value, bare, onCopy }: { label: string; value: string; bare?: boolean; onCopy: (value: string, label: string) => void }) {
+  return <button className="row copy-row" onClick={() => onCopy(value, label)} aria-label={`Copy ${label} ${value}`}>
+    {!bare && <span>{label}</span>}
     <span className="value">{value}</span>
     <Icon d={icons.copy} />
   </button>
@@ -105,12 +105,12 @@ function SettingSwitch({ label, hint, monoHint, checked, disabled, onToggle }: {
       {hint && <small className={monoHint ? 'setting-hint mono' : 'setting-hint'}>{hint}</small>}
     </dt>
     <dd>
-      <ControlledSwitch label={label} checked={checked} disabled={disabled} onToggle={onToggle} />
+      <ControlledSwitch label={hint ? `${label}. ${hint}` : label} checked={checked} disabled={disabled} onToggle={onToggle} />
     </dd>
   </div>
 }
 
-function PeerRow({ peer, busy, open, onToggle, onCopy }: { peer: Peer; busy: boolean; open: boolean; onToggle: () => void; onCopy: (value: string, label: string) => void }) {
+function PeerRow({ peer, open, onToggle, onCopy }: { peer: Peer; open: boolean; onToggle: () => void; onCopy: (value: string, label: string) => void }) {
   const ipv4 = peer.TailscaleIPs?.find((ip) => !ip.includes(':'))
   const ipv6 = peer.TailscaleIPs?.find((ip) => ip.includes(':'))
   const fqdn = peer.DNSName?.replace(/\.$/, '')
@@ -125,9 +125,9 @@ function PeerRow({ peer, busy, open, onToggle, onCopy }: { peer: Peer; busy: boo
       <Icon d={icons.expand} />
     </button>
     {open && <div className="peer-details">
-      {fqdn && <CopyRow label="Name" value={fqdn} disabled={busy} onCopy={onCopy} />}
-      {ipv4 && <CopyRow label="IPv4" value={ipv4} disabled={busy} onCopy={onCopy} />}
-      {ipv6 && <CopyRow label="IPv6" value={ipv6} disabled={busy} onCopy={onCopy} />}
+      {fqdn && <CopyRow bare label="Name" value={fqdn} onCopy={onCopy} />}
+      {ipv4 && <CopyRow bare label="IPv4" value={ipv4} onCopy={onCopy} />}
+      {ipv6 && <CopyRow bare label="IPv6" value={ipv6} onCopy={onCopy} />}
     </div>}
   </li>
 }
@@ -144,6 +144,7 @@ function App() {
   const [log, setLog] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [pendingAction, setPendingAction] = useState<'connect' | 'disconnect' | ''>('')
+  const [change, setChange] = useState<{ name: ControlAction; want?: boolean }>()
   const [error, setError] = useState('')
   const [refreshError, setRefreshError] = useState('')
   const [notice, setNotice] = useState('')
@@ -198,7 +199,11 @@ function App() {
         setPrefs(parsePrefs(prefsRaw))
         setKeepAwake(parseBool(awakeRaw))
       }
-      if (page === 'log') setLog(await command('log'))
+      if (page === 'log') {
+        const lines = await command('log')
+        // New text would drop the user's selection.
+        if (document.getSelection()?.isCollapsed !== false) setLog(lines)
+      }
       setRefreshError('')
     } catch (cause) {
       setRefreshError(cause instanceof Error ? cause.message : String(cause))
@@ -245,6 +250,13 @@ function App() {
     window.scrollTo(0, 0)
   }
 
+  const heading = useRef<HTMLHeadingElement>(null)
+  const shownPage = useRef(page)
+  useEffect(() => {
+    if (shownPage.current !== page) heading.current?.focus({ preventScroll: true })
+    shownPage.current = page
+  }, [page])
+
   // The newest lines are at the end, so start there.
   const logReady = page === 'log' && log !== undefined
   useEffect(() => {
@@ -265,17 +277,15 @@ function App() {
     if (current?.dialog === kind) window.history.back()
   }
 
-  const problem = error || refreshError
   const state = status?.BackendState
   const running = state === 'Running'
   const stopped = state === 'DaemonStopped'
   const self = status?.Self
   // A removed device asks to sign in again while BackendState stays Running.
   const signingIn = Boolean(status?.AuthURL) && (state === 'NeedsLogin' || state === 'Running')
-  const waiting = state === 'Starting' || state === 'NeedsMachineAuth' || state === 'NoState'
-  // tailscaled keeps BackendState Running when the control server stops
-  // answering, for example after the device is removed from the tailnet.
-  // Self.Online tracks whether it still has a live map session.
+  const turnedOn = running || state === 'Starting' || state === 'NeedsMachineAuth'
+  // tailscaled keeps BackendState Running without internet. Self.Online tracks
+  // whether it still has a live session with the control server.
   const unreachable = running && self?.Online === false
   const needsSignIn = signingIn || state === 'NeedsLogin'
   const live = running && !needsSignIn
@@ -284,7 +294,7 @@ function App() {
     ? 'Connecting'
     : pendingAction === 'disconnect'
       ? 'Disconnecting'
-      : (known?.title ?? (status ? String(state) : problem ? 'Unavailable' : 'Checking'))
+      : (known?.title ?? (status ? String(state) : refreshError ? 'Unavailable' : 'Checking'))
   const tone: Tone = pendingAction ? 'busy' : (known?.tone ?? 'off')
   const hint = pendingAction ? undefined : known?.hint
   const selfName = self ? machineName(self) : ''
@@ -293,7 +303,10 @@ function App() {
   const selfIPv6 = self?.TailscaleIPs?.find((ip) => ip.includes(':'))
 
   const allPeers = Object.values(status?.Peer ?? {})
-  const total = allPeers.length
+  // Leave out what `tailscale status` leaves out: devices of people this one is shared with, and unused Mullvad servers.
+  const listed = Object.entries(status?.Peer ?? {})
+    .filter(([, peer]) => !peer.ShareeNode && !(peer.ExitNodeOption && !peer.ExitNode && peer.DNSName?.endsWith('mullvad.ts.net.')))
+  const total = listed.length
   const activeExitNode = allPeers.find((peer) => peer.ExitNode)
   const usingExitNode = Boolean(activeExitNode) || prefs.exitNodeConfigured
   const exitNodePeers = allPeers
@@ -307,22 +320,23 @@ function App() {
       : usingExitNode ? 'Unavailable' : 'None'
   const exitNodeWarn = prefs.advertiseExitNode ? !exitNodeActive : usingExitNode && !activeExitNode?.Online
   const exitNodeHint = usingExitNode && !prefs.advertiseExitNode
-    ? 'Set Exit node to None first'
+    ? 'Unavailable while using an exit node'
     : prefs.advertiseExitNode && !exitNodeActive
       ? 'Needs approval in the admin console'
       : undefined
-  const sshHint = prefs.ssh && selfName ? `ssh root@${selfName}` : undefined
+  // Shields up drops the connection before Tailscale SSH sees it.
+  const sshBlocked = prefs.ssh && prefs.shieldsUp
+  const sshHint = sshBlocked ? 'Blocked by the switch below' : prefs.ssh && selfName ? `ssh root@${selfName}` : undefined
   const enabledSettings = [
+    prefs.shieldsUp && labels.shields,
     prefs.ssh && labels.ssh,
     prefs.acceptRoutes && labels.routes,
-    prefs.shieldsUp && labels.shields,
     keepAwake && labels.awake,
   ].filter(Boolean).join(', ')
   const needle = query.trim().toLowerCase()
   const matches = (peer: Peer) => !needle || [machineName(peer), peer.HostName, peer.DNSName, peer.OS, osLabel(peer.OS), ...(peer.TailscaleIPs ?? [])]
     .some((value) => value?.toLowerCase().includes(needle))
-  const peers = Object.entries(status?.Peer ?? {})
-    .filter(([, peer]) => matches(peer))
+  const peers = listed.filter(([, peer]) => matches(peer))
   const onlinePeers = peers.filter(([, peer]) => peer.Online)
     .sort(([, a], [, b]) => machineName(a).localeCompare(machineName(b)))
   // Most recently seen first, so devices that just went offline stay near the top.
@@ -349,11 +363,14 @@ function App() {
     else action('connect')
   }
 
-  function copy(value: string, label: string) {
-    void run(async () => {
+  async function copy(value: string, label: string) {
+    setError('')
+    try {
       await copyText(value)
       setNotice(`${label} copied`)
-    })
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
   }
 
   function openRename() {
@@ -365,56 +382,59 @@ function App() {
     const name = draftName.trim()
     if (!name) return
     closeDialog('rename')
+    applyChange('rename', name)
+  }
+
+  function applyChange(name: ControlAction, value: string, want?: boolean) {
     void run(async () => {
-      await command('rename', name)
-      await refresh()
+      setChange({ name, want })
+      try {
+        await command(name, value)
+        await refresh()
+      } finally {
+        setChange(undefined)
+      }
     })
   }
 
-  function toggleSetting(name: ControlAction, want: boolean) {
-    void run(async () => {
-      await command(name, want ? 'on' : 'off')
-      await refresh()
-    })
-  }
+  const toggleSetting = (name: ControlAction, want: boolean) => applyChange(name, want ? 'on' : 'off', want)
+  // Show where a switch is heading while its command runs.
+  const shown = (name: ControlAction, current: boolean) => change?.name === name ? change.want ?? current : current
 
   function selectExitNode(peer?: Peer) {
     closeDialog('exit-node')
-    void run(async () => {
-      await command('exit-node', peer ? exitNodeTarget(peer) : '')
-      await refresh()
-    })
+    applyChange('exit-node', peer ? exitNodeTarget(peer) : '')
   }
 
   const group = (label: string, list: [string, Peer][]) => list.length > 0 && <section className="group" aria-label={label}>
     <h2>{label}<span>{list.length}</span></h2>
-    <ul className="card">{list.map(([id, peer]) => <PeerRow key={id} peer={peer} busy={busy} open={openPeer === id} onToggle={() => setOpenPeer(openPeer === id ? '' : id)} onCopy={copy} />)}</ul>
+    <ul className="card">{list.map(([id, peer]) => <PeerRow key={id} peer={peer} open={openPeer === id} onToggle={() => setOpenPeer(openPeer === id ? '' : id)} onCopy={copy} />)}</ul>
   </section>
 
   return (
     <>
       <header>
         {page !== 'home' && <button className="icon-button" onClick={() => window.history.back()} aria-label="Back"><Icon d={icons.back} /></button>}
-        <h1>{{ home: self?.DNSName ? selfName : 'Tailscale', settings: 'Settings', log: 'Log' }[page]}</h1>
-        {page === 'log' && <md-text-button disabled={busy || !log} onClick={() => { if (log) copy(log, 'Log') }}>Copy</md-text-button>}
+        <h1 ref={heading} tabIndex={-1}>{{ home: self?.DNSName ? selfName : 'Tailscale', settings: 'Settings', log: 'Log' }[page]}</h1>
+        {page === 'log' && <md-text-button disabled={!log} onClick={() => { if (log) void copy(log, 'Log') }}>Copy</md-text-button>}
       </header>
       <main aria-busy={busy}>
-        {problem && <div className="error" role="alert"><p>{problem}</p><md-text-button disabled={busy} onClick={() => void run(refresh)}>Retry</md-text-button></div>}
+        {refreshError && <div className="error" role="alert"><p>{refreshError}</p><md-text-button disabled={busy} onClick={() => void run(refresh)}>Retry</md-text-button></div>}
 
         {page === 'home' && <>
           <section className={`hero ${tone}`} aria-labelledby="state-heading">
             <div className="hero-top">
               <h2 id="state-heading" aria-live="polite">{title}</h2>
-              {!status && !problem && <md-circular-progress indeterminate aria-label="Working" />}
+              {!status && !refreshError && <md-circular-progress indeterminate aria-label="Working" />}
               {status && !needsSignIn && <ControlledSwitch
                 label="Tailscale connection"
-                checked={pendingAction ? pendingAction === 'connect' : running}
-                disabled={busy || waiting}
+                checked={pendingAction ? pendingAction === 'connect' : turnedOn}
+                disabled={busy || state === 'NoState'}
                 onToggle={(want) => action(want ? 'connect' : 'disconnect')}
               />}
             </div>
             {hint && <p>{hint}</p>}
-            {live && selfIPv4 && <button className="address mono" disabled={busy} onClick={() => copy(selfIPv4, 'IPv4')} aria-label={`Copy IPv4 ${selfIPv4}`}>{selfIPv4}<Icon d={icons.copy} /></button>}
+            {live && selfIPv4 && <button className="address mono" onClick={() => void copy(selfIPv4, 'IPv4')} aria-label={`Copy IPv4 ${selfIPv4}`}>{selfIPv4}<Icon d={icons.copy} /></button>}
             {needsSignIn && <md-filled-button disabled={busy} onClick={connectOrSignIn}>Sign in</md-filled-button>}
           </section>
 
@@ -423,8 +443,8 @@ function App() {
           <div className="card">
             {live && (prefs.advertiseExitNode || usingExitNode || exitNodePeers.length > 0) && <Row
               label={prefs.advertiseExitNode ? labels.exitNode : 'Exit node'}
-              value={exitNodeValue}
-              warn={exitNodeWarn}
+              value={change?.name === 'exit-node' ? 'Changing…' : exitNodeValue}
+              warn={exitNodeWarn && !change}
               disabled={busy}
               onClick={() => prefs.advertiseExitNode ? navigate('settings') : openDialog('exit-node')}
             />}
@@ -435,35 +455,35 @@ function App() {
             {total > 8 && <input className="search" type="search" aria-label="Search devices" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search devices" />}
             {group('Online', onlinePeers)}
             {group('Offline', offlinePeers)}
-            {peers.length === 0 && <p className="empty">{total ? `No devices match "${query.trim()}"` : 'No other devices yet. Add one by signing in to Tailscale on it.'}</p>}
+            {peers.length === 0 && <p className="empty">{total ? `No devices match "${query.trim()}"` : 'No other devices to show. Sign in to Tailscale on another device to add it.'}</p>}
           </>}
         </>}
 
         {page === 'settings' && <>
-          {status && !running && <p className="note">Connect to change most settings.</p>}
+          {status && !running && <p className="note">Most settings need a connection.</p>}
           {status && !stopped && <>
             <section className="group" aria-labelledby="network-heading">
               <h2 id="network-heading">Network</h2>
               <dl className="card">
-              <SettingSwitch label={labels.dns} hint="Adds device names to the hosts file" checked={prefs.acceptDNS} disabled={busy || !running} onToggle={(want) => toggleSetting('accept-dns', want)} />
-              <SettingSwitch label={labels.routes} checked={prefs.acceptRoutes} disabled={busy || !running} onToggle={(want) => toggleSetting('accept-routes', want)} />
-              <SettingSwitch label={labels.exitNode} hint={exitNodeHint} checked={prefs.advertiseExitNode} disabled={busy || !running || (usingExitNode && !prefs.advertiseExitNode)} onToggle={(want) => toggleSetting('advertise-exit-node', want)} />
+              <SettingSwitch label={labels.dns} hint="Reach devices by name (hosts file)" checked={shown('accept-dns', prefs.acceptDNS)} disabled={busy || !running} onToggle={(want) => toggleSetting('accept-dns', want)} />
+              <SettingSwitch label={labels.routes} checked={shown('accept-routes', prefs.acceptRoutes)} disabled={busy || !running} onToggle={(want) => toggleSetting('accept-routes', want)} />
+              <SettingSwitch label={labels.exitNode} hint={exitNodeHint} checked={shown('advertise-exit-node', prefs.advertiseExitNode)} disabled={busy || !running || (usingExitNode && !prefs.advertiseExitNode)} onToggle={(want) => toggleSetting('advertise-exit-node', want)} />
               </dl>
             </section>
             <section className="group" aria-labelledby="access-heading">
               <h2 id="access-heading">Access to this device</h2>
               <dl className="card">
-              <SettingSwitch label={labels.ssh} hint={sshHint} monoHint checked={prefs.ssh} disabled={busy || !running} onToggle={(want) => toggleSetting('ssh', want)} />
-              <SettingSwitch label={labels.shields} checked={prefs.shieldsUp} disabled={busy || !running} onToggle={(want) => toggleSetting('shields-up', want)} />
-              <SettingSwitch label={labels.awake} hint="Reachable when idle, costs battery" checked={keepAwake} disabled={busy} onToggle={(want) => toggleSetting('keep-awake', want)} />
+              <SettingSwitch label={labels.ssh} hint={sshHint} monoHint={!sshBlocked} checked={shown('ssh', prefs.ssh)} disabled={busy || !running} onToggle={(want) => toggleSetting('ssh', want)} />
+              <SettingSwitch label={labels.shields} checked={shown('shields-up', prefs.shieldsUp)} disabled={busy || !running} onToggle={(want) => toggleSetting('shields-up', want)} />
+              <SettingSwitch label={labels.awake} hint="Prevents deep sleep, costs battery" checked={shown('keep-awake', keepAwake)} disabled={busy} onToggle={(want) => toggleSetting('keep-awake', want)} />
               </dl>
             </section>
           </>}
           <section className="group" aria-labelledby="device-heading">
             <h2 id="device-heading">This device</h2>
             <div className="card">
-              {selfName && !stopped && <Row label="Name" value={selfFqdn || selfName} disabled={busy} onClick={openRename} />}
-              {selfIPv6 && <CopyRow label="IPv6" value={selfIPv6} disabled={busy} onCopy={copy} />}
+              {selfName && !stopped && <Row label="Name" value={change?.name === 'rename' ? 'Changing…' : selfFqdn || selfName} disabled={busy} onClick={openRename} />}
+              {selfIPv6 && <CopyRow label="IPv6" value={selfIPv6} onCopy={copy} />}
               <Row label="Log" onClick={() => navigate('log')} />
               {status?.Version && <div className="row"><span>Tailscale version</span><span className="value">{status.Version.split('-')[0]}</span></div>}
               <div className="setting"><div><span className="setting-label">Background service</span><small className="setting-hint">Starts again on connect or reboot</small></div><md-text-button disabled={busy || !status} onClick={() => action(stopped ? 'start' : 'stop')}>{stopped ? 'Start' : 'Stop'}</md-text-button></div>
@@ -507,16 +527,18 @@ function App() {
         </ul>
         {(usingExitNode || prefs.exitNodeAllowLan) && <dl className="card"><SettingSwitch
           label="Allow local network access"
-          checked={prefs.exitNodeAllowLan}
+          checked={shown('exit-node-allow-lan-access', prefs.exitNodeAllowLan)}
           disabled={busy || !running}
           onToggle={(want) => toggleSetting('exit-node-allow-lan-access', want)}
         /></dl>}
+        {error && <p className="dialog-error" role="alert">{error}</p>}
         <div className="dialog-actions">
           <md-text-button onClick={() => closeDialog('exit-node')}>Close</md-text-button>
         </div>
       </dialog>
 
-      <div className="notice" role="status" aria-live="polite">{notice}</div>
+      <div className="notice" role="status" aria-live="polite">{!error && notice}</div>
+      {error && <div className="notice failed" role="alert"><p>{error}</p><md-text-button onClick={() => setError('')}>Dismiss</md-text-button></div>}
     </>
   )
 }

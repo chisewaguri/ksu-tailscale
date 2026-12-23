@@ -73,6 +73,7 @@ header { position: sticky; top: 0; z-index: 2; display: flex; align-items: cente
 h1 { flex: 1; min-width: 0; padding-left: 16px; font-size: 20px; font-weight: 500; line-height: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon-button { display: grid; place-items: center; width: 44px; height: 44px; margin-left: 4px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
 .icon-button + h1 { padding-left: 4px; }
+h1:focus { outline: none; }
 .icon-button svg { width: 24px; height: 24px; }
 .icon-button:active { background: var(--md-sys-color-surface-container-highest); }
 main { max-width: 640px; margin: auto; padding: 0 16px calc(24px + var(--window-inset-bottom, env(safe-area-inset-bottom, 0px))); }
@@ -131,10 +132,10 @@ main > .group:first-child { margin-top: 4px; }
 .peer-row > svg { transition: transform .2s; }
 .open .peer-row > svg { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .peer-row > svg { transition: none; } }
+/* Values line up with the device name above them. */
 .peer-details { padding-bottom: 8px; }
-.peer-details .row { min-height: 44px; }
-.peer-details .row > span:first-child { font-size: 14px; color: var(--md-sys-color-on-surface-variant); }
-.peer-details .value { color: var(--md-sys-color-on-surface); }
+.peer-details .row { min-height: 44px; padding-left: 68px; }
+.peer-details .value { text-align: left; white-space: normal; overflow-wrap: anywhere; color: var(--md-sys-color-on-surface); }
 .copy-row > svg { width: 18px; height: 18px; margin: 0 -3px 0 0; }
 
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 8px 16px; }
@@ -158,6 +159,7 @@ dialog { width: min(400px, calc(100% - 32px)); padding: 24px; border: 0; border-
 dialog::backdrop { background: rgb(0 0 0 / .5); }
 dialog h2 { font-size: 20px; font-weight: 500; line-height: 26px; }
 dialog h2:focus { outline: none; }
+dialog .dialog-error { margin: 12px 0 0; color: var(--md-sys-color-error); overflow-wrap: anywhere; }
 dialog p { margin: 4px 0 16px; font-size: 14px; color: var(--md-sys-color-on-surface-variant); }
 dialog h2 + .search { margin-top: 16px; }
 dialog .search, dialog .card { background: var(--md-sys-color-surface-container-highest); }
@@ -170,3 +172,5 @@ dialog .card { margin-top: 12px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 16px -8px -8px 0; }
 
 .notice:not(:empty) { position: fixed; z-index: 3; bottom: calc(24px + var(--window-inset-bottom, env(safe-area-inset-bottom, 0px))); left: 16px; right: 16px; max-width: 608px; margin: auto; padding: 14px 16px; border-radius: 12px; background: var(--md-sys-color-inverse-surface); color: var(--md-sys-color-inverse-on-surface); }
+.notice.failed { display: flex; align-items: center; justify-content: space-between; gap: 8px; max-height: 40vh; padding: 8px 8px 8px 16px; overflow-y: auto; overflow-wrap: anywhere; }
+.failed md-text-button { flex-shrink: 0; --md-sys-color-primary: var(--md-sys-color-inverse-on-surface); }

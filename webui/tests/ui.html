@@ -10,6 +10,8 @@ let delay = 0
 let failLog = false
 let failExitNode = false
 let failSSH = false
+let slow = 0
+let logLines = 'daemon ready'
 let prefs = { AdvertiseRoutes: [], ExitNodeAllowLANAccess: false, RouteAll: false, CorpDNS: true, ShieldsUp: false, RunSSH: false }
 let keepAwake = false
 let connects = 0
@@ -58,6 +60,9 @@ window.ksu = { exec(command, options, callback) {
       connects++
       status = { BackendState: 'NeedsLogin', AuthURL: 'https://login.tailscale.com/a/test' }
       window[callback](0, '', '')
+    } else if (command.endsWith(' disconnect')) {
+      status = { ...status, BackendState: 'Stopped' }
+      window[callback](0, '', '')
     } else if (command.startsWith('am start ')) {
       signIns++
       window[callback](0, '', '')
@@ -65,10 +70,11 @@ window.ksu = { exec(command, options, callback) {
       renamed = command.split(' rename ')[1]
       status = { ...status, Self: { ...status.Self, HostName: 'Pixel', DNSName: 'pixel.tail.ts.net.' } }
       window[callback](0, '', '')
-    } else if (command.endsWith(' log')) window[callback](failLog ? 1 : 0, failLog ? '' : 'daemon ready', failLog ? 'Log temporarily unavailable' : '')
+    } else if (command.endsWith(' log')) window[callback](failLog ? 1 : 0, failLog ? '' : logLines, failLog ? 'Log temporarily unavailable' : '')
     else { window.lastUnexpected = command; window[callback](1, '', 'Unexpected command') }
   }
   if (command.endsWith(' status') && delay) setTimeout(respond, delay)
+  else if (command.includes(' exit-node ') && slow) setTimeout(respond, slow)
   else respond()
 } }
 const assert = (value, message) => { if (!value) throw new Error(message) }
@@ -116,11 +122,19 @@ try {
   assert(document.querySelector('h1').textContent === 'localhost-0', 'Device name should come from MagicDNS')
   status = { ...status, Self: { ...status.Self, Online: false } }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => state() === 'Server unreachable', 'A device the server no longer knows still showed Connected')
+  await wait(() => state() === "Can't reach Tailscale", 'A device the server no longer knows still showed Connected')
   status = { ...status, Self: { ...status.Self, Online: true } }
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => state() === 'Connected', 'Contact recovery did not show Connected')
+  // Without internet Tailscale stays in Starting, and must still turn off.
   const live = status
+  status = { ...status, BackendState: 'Starting' }
+  document.dispatchEvent(new Event('visibilitychange'))
+  await wait(() => state() === 'Connecting' && idle(), 'Connecting state did not show')
+  assert(document.querySelector('.hero md-switch').selected && !document.querySelector('.hero md-switch').disabled, 'Connecting could not be turned off')
+  document.querySelector('.hero md-switch').click()
+  await wait(() => state() === 'Disconnected' && idle(), 'Turning off while connecting failed')
+  status = live
   status = { ...status, AuthURL: 'https://login.tailscale.com/a/again', Self: { ...status.Self, Online: false } }
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => state() === 'Not signed in', 'A waiting sign-in link while Running was hidden')
@@ -150,15 +164,20 @@ try {
   rowByLabel('Exit node').click()
   const desktopOption = [...document.querySelectorAll('.picker button')].find(node => node.textContent.includes('desktop'))
   assert(desktopOption, 'Exit node picker missing desktop peer')
+  slow = 400
   desktopOption.click()
+  await wait(() => exitValue() === 'Changing…', 'A slow exit node change showed no progress')
+  document.querySelector('.address').click()
+  await wait(() => copied === '100.64.0.1', 'Copying waited for another command')
+  slow = 0
   await wait(() => exitValue() === 'desktop' && idle(), 'Selecting remote exit node failed')
   rowByLabel('Exit node').click()
   const lanSwitch = switchByLabel('Allow local network access')
   assert(lanSwitch && !lanSwitch.disabled && !lanSwitch.selected, 'LAN access switch should appear when using an exit node')
   lanSwitch.click()
-  await wait(() => prefs.ExitNodeAllowLANAccess && lanSwitch.selected, 'LAN access did not enable')
+  await wait(() => prefs.ExitNodeAllowLANAccess && lanSwitch.selected && idle(), 'LAN access did not enable')
   lanSwitch.click()
-  await wait(() => !prefs.ExitNodeAllowLANAccess && !lanSwitch.selected, 'LAN access did not disable')
+  await wait(() => !prefs.ExitNodeAllowLANAccess && !lanSwitch.selected && idle(), 'LAN access did not disable')
   // Even if the chosen exit node vanishes from Peer status, Change must stay enabled to clear it.
   const savedPeers = status.Peer
   status = { ...status, Peer: {} }
@@ -185,17 +204,22 @@ try {
   exitSwitch.click()
   await wait(() => document.querySelector('[role=alert]')?.textContent.includes('Exit node failed'), 'Failed exit-node toggle did not show an error')
   assert(!exitSwitch.selected, 'Failed exit-node toggle should keep the switch off')
+  document.dispatchEvent(new Event('visibilitychange'))
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert(document.querySelector('.failed')?.textContent.includes('Exit node failed'), 'A refresh cleared the error')
+  click('Dismiss')
+  await wait(() => !document.querySelector('.failed'), 'The error could not be dismissed')
   failExitNode = false
   exitSwitch.click()
-  await wait(() => exitSwitch.selected && exitSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent.includes('Needs approval in the admin console'), 'Exit node switch did not enter waiting-for-approval state')
+  await wait(() => exitSwitch.selected && exitSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent.includes('Needs approval in the admin console') && idle(), 'Exit node switch did not enter waiting-for-approval state')
   status = { ...status, Self: { ...status.Self, ExitNodeOption: true } }
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => !exitSwitch.closest('.setting').querySelector('.setting-hint'), 'Approved exit node still asked for approval')
   prefs = { ...prefs, AdvertiseRoutes: [] }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => !exitSwitch.selected, 'External exit-node change did not turn the switch off')
+  await wait(() => !exitSwitch.selected && idle(), 'External exit-node change did not turn the switch off')
   exitSwitch.click()
-  await wait(() => exitSwitch.selected && !exitSwitch.closest('.setting').querySelector('.setting-hint'), 'Exit node switch did not re-enable after external off')
+  await wait(() => exitSwitch.selected && !exitSwitch.closest('.setting').querySelector('.setting-hint') && idle(), 'Exit node switch did not re-enable after external off')
   exitSwitch.click()
   await wait(() => prefs.AdvertiseRoutes.length === 0 && !exitSwitch.selected && idle(), 'Exit node did not turn off')
   status = { ...status, Self: { ...status.Self, ExitNodeOption: false } }
@@ -203,23 +227,23 @@ try {
   // Subnet routes, MagicDNS, Shields up, Tailscale SSH, Keep awake.
   const routesSwitch = switchByLabel('Accept subnet routes')
   routesSwitch.click()
-  await wait(() => prefs.RouteAll && routesSwitch.selected, 'Accept subnet routes did not turn on')
+  await wait(() => prefs.RouteAll && routesSwitch.selected && idle(), 'Accept subnet routes did not turn on')
   routesSwitch.click()
-  await wait(() => !prefs.RouteAll && !routesSwitch.selected, 'Accept subnet routes did not turn off')
+  await wait(() => !prefs.RouteAll && !routesSwitch.selected && idle(), 'Accept subnet routes did not turn off')
 
   const dnsSwitch = switchByLabel('MagicDNS')
   assert(dnsSwitch && !dnsSwitch.disabled && dnsSwitch.selected, 'MagicDNS should be on by default')
-  assert(dnsSwitch.closest('.setting').querySelector('.setting-hint').textContent === 'Adds device names to the hosts file', 'MagicDNS hint should say how it works')
+  assert(dnsSwitch.closest('.setting').querySelector('.setting-hint').textContent === 'Reach devices by name (hosts file)', 'MagicDNS hint should say how it works')
   dnsSwitch.click()
-  await wait(() => !prefs.CorpDNS && !dnsSwitch.selected, 'MagicDNS did not turn off')
+  await wait(() => !prefs.CorpDNS && !dnsSwitch.selected && idle(), 'MagicDNS did not turn off')
   dnsSwitch.click()
-  await wait(() => prefs.CorpDNS && dnsSwitch.selected, 'MagicDNS did not turn on')
+  await wait(() => prefs.CorpDNS && dnsSwitch.selected && idle(), 'MagicDNS did not turn on')
 
   const shieldsSwitch = switchByLabel('Block incoming connections')
   shieldsSwitch.click()
-  await wait(() => prefs.ShieldsUp && shieldsSwitch.selected, 'Shields up did not turn on')
+  await wait(() => prefs.ShieldsUp && shieldsSwitch.selected && idle(), 'Shields up did not turn on')
   shieldsSwitch.click()
-  await wait(() => !prefs.ShieldsUp && !shieldsSwitch.selected, 'Shields up did not turn off')
+  await wait(() => !prefs.ShieldsUp && !shieldsSwitch.selected && idle(), 'Shields up did not turn off')
 
   const sshSwitch = switchByLabel('Tailscale SSH')
   assert(sshSwitch && !sshSwitch.disabled && !sshSwitch.selected, 'SSH switch should be enabled and off when connected')
@@ -229,12 +253,16 @@ try {
   assert(!sshSwitch.selected, 'Failed SSH toggle should keep the switch off')
   failSSH = false
   sshSwitch.click()
-  await wait(() => sshSwitch.selected && sshSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent === 'ssh root@pixel', 'SSH switch did not turn on')
+  await wait(() => sshSwitch.selected && sshSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent === 'ssh root@pixel' && idle(), 'SSH switch did not turn on')
+  prefs = { ...prefs, ShieldsUp: true }
+  document.dispatchEvent(new Event('visibilitychange'))
+  await wait(() => sshSwitch.closest('.setting').querySelector('.setting-hint').textContent === 'Blocked by the switch below', 'SSH did not say it is blocked')
   // Active settings show beside the Settings row on Home.
   document.querySelector('[aria-label="Back"]').click()
-  await wait(() => rowByLabel('Settings')?.textContent.includes('Tailscale SSH'), 'Home did not show active Tailscale SSH')
+  await wait(() => rowByLabel('Settings')?.querySelector('.value').textContent === 'Block incoming connections, Tailscale SSH', 'Home did not show active Tailscale SSH')
   rowByLabel('Settings').click()
-  await wait(() => switchByLabel('Tailscale SSH')?.selected, 'Tapping Settings did not open it')
+  await wait(() => switchByLabel('Tailscale SSH')?.selected && idle(), 'Tapping Settings did not open it')
+  prefs = { ...prefs, ShieldsUp: false }
   switchByLabel('Tailscale SSH').click()
   await wait(() => !prefs.RunSSH && !switchByLabel('Tailscale SSH').selected && idle(), 'SSH switch did not turn off')
 
@@ -257,9 +285,10 @@ try {
   await wait(() => document.querySelector('.notice')?.textContent === 'Name copied', 'Copying the name did not confirm')
   assert(copied === 'laptop.tail.ts.net', `Copied the wrong value: ${copied}`)
   assert(!document.querySelector('input[type=search]'), 'A short list does not need search')
-  status = { ...status, Peer: { ...status.Peer, ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`n${i}`, { HostName: `node-${i}`, DNSName: `node-${i}.tail.ts.net.`, OS: 'linux', Online: true, TailscaleIPs: [`100.64.1.${i}`] }])) } }
+  status = { ...status, Peer: { ...status.Peer, guest: { HostName: 'guest', DNSName: 'guest.other.ts.net.', Online: true, ShareeNode: true }, mv: { HostName: 'us-nyc', DNSName: 'us-nyc.mullvad.ts.net.', Online: true, ExitNodeOption: true }, ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`n${i}`, { HostName: `node-${i}`, DNSName: `node-${i}.tail.ts.net.`, OS: 'linux', Online: true, TailscaleIPs: [`100.64.1.${i}`] }])) } }
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => document.querySelector('input[type=search]'), 'Device search is missing')
+  assert(document.querySelector('.group h2').textContent === 'Online8', 'Shared-to devices or unused Mullvad servers were listed')
   const input = document.querySelector('input[type=search]')
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'WINDOWS')
   input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -269,6 +298,13 @@ try {
   await wait(() => rowByLabel('Log'), 'Settings did not list the log')
   rowByLabel('Log').click()
   await wait(() => document.querySelector('pre')?.textContent === 'daemon ready', 'Log did not load')
+  document.getSelection().selectAllChildren(document.querySelector('pre'))
+  logLines = 'daemon ready\nnew line'
+  document.dispatchEvent(new Event('visibilitychange'))
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert(document.getSelection().toString() === 'daemon ready', 'A refresh dropped the log selection')
+  document.getSelection().removeAllRanges()
+  assert(document.activeElement === document.querySelector('h1'), 'Opening a page did not move focus to its heading')
   failLog = true
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => document.querySelector('[role=alert]')?.textContent.includes('Log temporarily unavailable'), 'Log failure was hidden')
