@@ -91,7 +91,7 @@ try {
   await wait(() => document.querySelector('.hero-state')?.textContent === 'Disconnected', 'Initial status did not load')
   delay = 200
   document.dispatchEvent(new Event('visibilitychange'))
-  const connectSwitch = document.querySelector('.hero-control md-switch[aria-label="Tailscale connection"]')
+  const connectSwitch = document.querySelector('.hero-control md-switch')
   assert(connectSwitch && !connectSwitch.disabled, 'Missing Connect switch')
   connectSwitch.click()
   connectSwitch.click()
