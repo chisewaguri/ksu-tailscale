@@ -1,18 +1,29 @@
-# Contributing to KernelSU Tailscale
+# Contributing
 
-## Building from source
-
-Building requires a POSIX shell, Git, Go, pnpm, Python 3, and Node.js `^22.18.0` or `>=24.0.0`.
+## Build the module
 
 ```sh
 sh build.sh
 ```
 
-The script fetches Tailscale 1.106.4 at a pinned revision into `build/source` and applies [android/tailscale.patch](android/tailscale.patch). The patch adds routing for Android's per-network route tables, userspace netstack handling for exit-node traffic and DNS on Android, direct Taildrop saves to `Download/Taildrop`, Android Tailscale SSH (`root` and `shell`), and the hosts file sync. The Android-specific code in [android/](android/) joins the build through a Go overlay, so the checkout stays clean. The script runs the Go and WebUI tests, builds stripped arm and arm64 binaries without the system tray or the upstream web client, then writes `ksu-tailscale-<version>.zip`.
+This runs the tests and writes `ksu-tailscale-<version>.zip` in the repo root.
 
-## WebUI
+You need pnpm and Node.js 22.18+ or 24+ (not 23), plus Git, Bash, curl, and Python 3 as `python`. Go is downloaded for you.
 
-The WebUI is React with `@material/web` in [webui/](webui/), built into `module/webroot`. It takes its colors from the root manager theme.
+## Where things live
+
+- [build.sh](build.sh) pins the Tailscale checkout, applies the patch, builds the Go overlay, runs tests, and packages the ZIP.
+- [android/](android/) holds the Android-specific Go files and [android/tailscale.patch](android/tailscale.patch).
+- [module/](module/) holds the scripts that run on the phone:
+  - [module/ctl.sh](module/ctl.sh) starts, stops, supervises, and configures `tailscaled`.
+  - [module/service.sh](module/service.sh) picks the hosts file target at boot and starts the daemon.
+  - [module/customize.sh](module/customize.sh) handles installation on KernelSU, APatch, and Magisk.
+  - [module/uninstall.sh](module/uninstall.sh) stops the daemon and cleans up on removal.
+- [webui/](webui/) holds the React and `@material/web` interface. `pnpm --dir webui build` writes the output into `module/webroot/`, which is gitignored.
+
+## WebUI and tests
+
+Install the WebUI dependencies, then run the unit tests or dev server:
 
 ```sh
 pnpm --dir webui install --frozen-lockfile
@@ -20,24 +31,17 @@ pnpm --dir webui test
 pnpm --dir webui dev
 ```
 
-Open `/tests/ui.html` on the development server to run browser checks against a mocked root-manager bridge. These checks cover the WebUI only, not device networking or the manager WebView.
+Open `/tests/ui.html` on the dev server to run browser checks against a mocked root-manager bridge. Those checks cover the WebUI only, not device networking or the manager WebView.
 
-## Service controls
-
-The WebUI and CLI share one daemon over `/data/adb/tailscale/tailscaled.sock`. [module/ctl.sh](module/ctl.sh) runs under BusyBox `sh`, because Android's `sh` closes the lock descriptor before `flock` can use it. It starts `tailscaled` in init's mount namespace for storage, with a private `/dev/pts`. It sets `TS_ANDROID_PRIVATE_DEVPTS=1` only after that mount succeeds, and Tailscale SSH refuses terminals without it.
+Go tests run as part of `sh build.sh`. Once `build/source` and `build/overlay.json` exist, you can run one package's tests directly:
 
 ```sh
-sh /data/adb/modules/ksu-tailscale/ctl.sh status|prefs|connect|disconnect|start|stop|log
-sh /data/adb/modules/ksu-tailscale/ctl.sh rename NAME
-sh /data/adb/modules/ksu-tailscale/ctl.sh exit-node NODE
-sh /data/adb/modules/ksu-tailscale/ctl.sh keep-awake [on|off]
-sh /data/adb/modules/ksu-tailscale/ctl.sh advertise-exit-node|exit-node-allow-lan-access|accept-routes|shields-up|ssh on|off
+(cd build/source && ./tool/go test -overlay=../overlay.json -count=1 -run '^TestAndroid' ./ipn/ipnlocal)
 ```
 
-Connecting changes only the running and DNS preferences, so settings changed through the CLI stay as they are. On first connect, the device is named after the phone, because Android reports `localhost`.
+## Watch out for
 
-State, binaries, the socket, and logs live in `/data/adb/tailscale`. Uninstall keeps the state directory, so a reinstall reuses the device identity.
-
-## Hosts file sync
-
-`service.sh` writes the chosen hosts file path to `/data/adb/tailscale/hosts_target`. `tailscaled` keeps a block between `# ksu-tailscale begin` and `# ksu-tailscale end` in that file. It watches the file with inotify and restores the block after another program rewrites it. It waits while bindhosts holds `/dev/bindhosts_lockfile`. Names already in the file take precedence over tailnet names.
+- Put edits to existing Tailscale files in [android/tailscale.patch](android/tailscale.patch). Put new Go files in [android/](android/) and add them to the `overlay` list in [build.sh](build.sh) so the build includes them.
+- `build/source` holds the Tailscale checkout. `build.sh` stops if `build/source` is on a different revision than the pinned one, or has changes that do not match [android/tailscale.patch](android/tailscale.patch).
+- Scripts in [module/](module/) run on Android under POSIX `sh` or BusyBox `ash`, not Bash. Keep them free of Bash-only syntax.
+- On the phone, runtime state, binaries, the socket, and logs live in `/data/adb/tailscale`. Uninstalling deletes `/data/adb/tailscale/bin` and the hosts entries, but keeps state so reinstalling preserves the device identity. Delete `/data/adb/tailscale` yourself if you need a fresh install while testing.
