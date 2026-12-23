@@ -80,69 +80,79 @@ async function wait(check, message) {
   }
 }
 function click(label) {
-  const text = node => (node.closest('nav') ? node.lastChild.textContent : node.textContent).trim()
-  const button = [...document.querySelectorAll('button, md-filled-button, md-filled-tonal-button, md-text-button')].find(node => text(node) === label)
+  const button = [...document.querySelectorAll('button, md-filled-button, md-filled-tonal-button, md-text-button')].find(node => node.textContent.trim() === label)
   assert(button && !button.disabled, `Missing enabled button: ${label}`)
   button.click()
 }
+const state = () => document.querySelector('.hero h2')?.textContent
+const rowByLabel = label => [...document.querySelectorAll('button.row')].find(node => node.firstChild.textContent === label)
+const idle = () => document.querySelector('main').getAttribute('aria-busy') === 'false'
 function switchByLabel(label) {
   const row = [...document.querySelectorAll('.setting')].find(node => node.querySelector('.setting-label')?.textContent === label)
   return row?.querySelector('md-switch')
 }
 try {
   await import('../src/main.tsx')
-  await wait(() => document.querySelector('.hero-state')?.textContent === 'Disconnected', 'Initial status did not load')
+  await wait(() => state() === 'Disconnected', 'Initial status did not load')
   delay = 200
   document.dispatchEvent(new Event('visibilitychange'))
-  const connectSwitch = document.querySelector('.hero-control md-switch')
+  const connectSwitch = document.querySelector('.hero md-switch')
   assert(connectSwitch && !connectSwitch.disabled, 'Missing Connect switch')
   connectSwitch.click()
   connectSwitch.click()
   delay = 0
   await wait(() => signIns === 1, 'Connect was lost during polling, or sign-in did not open')
   assert(connects === 1, 'A double tap executed Connect twice')
+  status = { ...status, Health: ['You are logged out.'] }
+  document.dispatchEvent(new Event('visibilitychange'))
+  await wait(() => state() === 'Not signed in' && idle(), 'Signed-out state did not show')
+  assert(!document.querySelector('.health'), 'Being signed out should not also show a warning')
   const old = new Date(Date.now() - 3 * 86400000).toISOString()
   status = { BackendState: 'Running', Self: { HostName: 'localhost', DNSName: 'localhost-0.tail.ts.net.', TailscaleIPs: ['100.64.0.1'] }, Peer: {
     a: { HostName: 'desktop', DNSName: 'desktop.tail.ts.net.', OS: 'linux', Online: true, ExitNodeOption: true, TailscaleIPs: ['100.64.0.8'] },
     b: { HostName: 'DESKTOP-T4MJC0M', DNSName: 'laptop.tail.ts.net.', OS: 'windows', Online: false, LastSeen: old, TailscaleIPs: ['100.64.0.9', 'fd7a::9'] } } }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => document.querySelector('.hero-state')?.textContent === 'Connected', 'Sign-in status did not update automatically')
-  assert(document.querySelector('#device-heading').textContent === 'localhost-0', 'Device name should come from MagicDNS')
+  await wait(() => state() === 'Connected', 'Sign-in status did not update automatically')
+  assert(document.querySelector('h1').textContent === 'localhost-0', 'Device name should come from MagicDNS')
   status = { ...status, Self: { ...status.Self, Online: false } }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => document.querySelector('.hero-state')?.textContent === 'No contact', 'A device the server no longer knows still showed Connected')
+  await wait(() => state() === 'Server unreachable', 'A device the server no longer knows still showed Connected')
   status = { ...status, Self: { ...status.Self, Online: true } }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => document.querySelector('.hero-state')?.textContent === 'Connected', 'Contact recovery did not show Connected')
+  await wait(() => state() === 'Connected', 'Contact recovery did not show Connected')
   const live = status
   status = { ...status, AuthURL: 'https://login.tailscale.com/a/again', Self: { ...status.Self, Online: false } }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => document.querySelector('.hero-state')?.textContent === 'Not signed in', 'A waiting sign-in link while Running was hidden')
+  await wait(() => state() === 'Not signed in', 'A waiting sign-in link while Running was hidden')
   click('Sign in')
   await wait(() => signIns === 2, 'Sign in did not open the waiting link')
   status = live
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => document.querySelector('.hero-state')?.textContent === 'Connected', 'Finishing sign-in did not show Connected')
-  assert(document.querySelector('nav .nav-icon b')?.textContent === '1', `Online badge is missing: ${document.querySelector('nav .nav-icon b')?.textContent}`)
-  document.querySelector('[aria-label="Rename this device"]').click()
+  await wait(() => state() === 'Connected', 'Finishing sign-in did not show Connected')
+  rowByLabel('Settings').click()
+  await wait(() => rowByLabel('Name'), 'Settings did not show the device name')
+  rowByLabel('Name').click()
   const nameInput = document.querySelector('dialog input')
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(nameInput, "Pixel 'phone'")
   nameInput.dispatchEvent(new Event('input', { bubbles: true }))
   // React re-renders after the input event, and Material drops clicks on a disabled button.
   await wait(() => [...document.querySelectorAll('md-filled-tonal-button')].some(node => node.textContent.trim() === 'Save' && !node.disabled), 'Save stayed disabled')
   click('Save')
-  await wait(() => document.querySelector('#device-heading').textContent === 'pixel', 'Rename did not refresh the name')
+  await wait(() => rowByLabel('Name')?.textContent === 'Namepixel.tail.ts.net', 'Rename did not refresh the name')
   assert(renamed === `'Pixel '\\''phone'\\'''`, `Rename was not shell-quoted: ${renamed}`)
-  await wait(() => !document.querySelector('main')?.getAttribute('aria-busy') || document.querySelector('main')?.getAttribute('aria-busy') === 'false', 'Rename stayed busy')
+  await wait(idle, 'Rename stayed busy')
+  document.querySelector('[aria-label="Back"]').click()
+  await wait(() => document.querySelector('h1').textContent === 'pixel', 'Home did not show the new name')
 
   // Pick a remote exit node, toggle LAN access, then clear exit node.
-  assert(document.querySelector('.exit-hint')?.textContent === 'Off', 'Exit node row should read Off before choosing')
-  document.querySelector('.exit-card').click()
+  const exitValue = () => rowByLabel('Exit node')?.querySelector('.value').textContent
+  assert(exitValue() === 'None', 'Exit node row should read None before choosing')
+  rowByLabel('Exit node').click()
   const desktopOption = [...document.querySelectorAll('.picker button')].find(node => node.textContent.includes('desktop'))
   assert(desktopOption, 'Exit node picker missing desktop peer')
   desktopOption.click()
-  await wait(() => document.querySelector('.notice')?.textContent === 'Using desktop as exit node', 'Selecting remote exit node failed')
-  document.querySelector('.exit-card').click()
+  await wait(() => exitValue() === 'desktop' && idle(), 'Selecting remote exit node failed')
+  rowByLabel('Exit node').click()
   const lanSwitch = switchByLabel('Allow local network access')
   assert(lanSwitch && !lanSwitch.disabled && !lanSwitch.selected, 'LAN access switch should appear when using an exit node')
   lanSwitch.click()
@@ -153,20 +163,20 @@ try {
   const savedPeers = status.Peer
   status = { ...status, Peer: {} }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => document.querySelector('.exit-hint')?.textContent === 'Selected exit node unavailable', 'Unavailable exit node hint did not appear')
-  assert(!document.querySelector('.exit-card').disabled, 'An unavailable exit node must stay clearable')
-  document.querySelector('.exit-card').click()
+  await wait(() => exitValue() === 'Unavailable' && idle(), 'Unavailable exit node hint did not appear')
+  assert(!rowByLabel('Exit node').disabled, 'An unavailable exit node must stay clearable')
+  rowByLabel('Exit node').click()
   const noneOption = [...document.querySelectorAll('.picker button')].find(node => node.textContent.includes('None'))
   assert(noneOption, 'Exit node picker missing None option')
   noneOption.click()
-  await wait(() => document.querySelector('.notice')?.textContent === 'Exit node cleared', 'Clearing unavailable exit node failed')
+  await wait(() => !rowByLabel('Exit node') && idle(), 'Clearing unavailable exit node failed')
   status = { ...status, Peer: { ...savedPeers, a: { ...savedPeers.a, ExitNode: false } } }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => document.querySelector('nav .nav-icon b')?.textContent === '1', 'Peers did not restore')
+  await wait(() => document.querySelector('.group h2')?.textContent === 'Online1', 'Peers did not restore')
 
   document.querySelector('dialog[open] md-text-button')?.click()
-  assert(!document.querySelector('.active-card'), 'Home should not list anything as active yet')
-  document.querySelector('[aria-label="Settings"]').click()
+  assert(rowByLabel('Settings').querySelector('.value').textContent === '', 'Home should not list anything as active yet')
+  rowByLabel('Settings').click()
   await wait(() => switchByLabel('Run as exit node'), 'Settings page did not open')
   // Run as exit node (with rollback + approval + external off).
   const exitSwitch = switchByLabel('Run as exit node')
@@ -177,20 +187,20 @@ try {
   assert(!exitSwitch.selected, 'Failed exit-node toggle should keep the switch off')
   failExitNode = false
   exitSwitch.click()
-  await wait(() => exitSwitch.selected && exitSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent.includes('Approve in admin console'), 'Exit node switch did not enter waiting-for-approval state')
+  await wait(() => exitSwitch.selected && exitSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent.includes('Needs approval in the admin console'), 'Exit node switch did not enter waiting-for-approval state')
   status = { ...status, Self: { ...status.Self, ExitNodeOption: true } }
   document.dispatchEvent(new Event('visibilitychange'))
-  await wait(() => exitSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent.includes('Active'), 'Approved exit node did not show Active state')
+  await wait(() => !exitSwitch.closest('.setting').querySelector('.setting-hint'), 'Approved exit node still asked for approval')
   prefs = { ...prefs, AdvertiseRoutes: [] }
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => !exitSwitch.selected, 'External exit-node change did not turn the switch off')
   exitSwitch.click()
-  await wait(() => exitSwitch.selected && exitSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent.includes('Active'), 'Exit node switch did not re-enable after external off')
+  await wait(() => exitSwitch.selected && !exitSwitch.closest('.setting').querySelector('.setting-hint'), 'Exit node switch did not re-enable after external off')
   exitSwitch.click()
-  await wait(() => prefs.AdvertiseRoutes.length === 0 && !exitSwitch.selected && document.querySelector('.notice')?.textContent === 'Exit node disabled', 'Exit node did not turn off')
+  await wait(() => prefs.AdvertiseRoutes.length === 0 && !exitSwitch.selected && idle(), 'Exit node did not turn off')
   status = { ...status, Self: { ...status.Self, ExitNodeOption: false } }
 
-  // Accept subnet routes, MagicDNS, Shields up, Tailscale SSH, Keep awake.
+  // Subnet routes, MagicDNS, Shields up, Tailscale SSH, Keep awake.
   const routesSwitch = switchByLabel('Accept subnet routes')
   routesSwitch.click()
   await wait(() => prefs.RouteAll && routesSwitch.selected, 'Accept subnet routes did not turn on')
@@ -199,12 +209,13 @@ try {
 
   const dnsSwitch = switchByLabel('MagicDNS')
   assert(dnsSwitch && !dnsSwitch.disabled && dnsSwitch.selected, 'MagicDNS should be on by default')
+  assert(dnsSwitch.closest('.setting').querySelector('.setting-hint').textContent === 'Adds device names to the hosts file', 'MagicDNS hint should say how it works')
   dnsSwitch.click()
   await wait(() => !prefs.CorpDNS && !dnsSwitch.selected, 'MagicDNS did not turn off')
   dnsSwitch.click()
   await wait(() => prefs.CorpDNS && dnsSwitch.selected, 'MagicDNS did not turn on')
 
-  const shieldsSwitch = switchByLabel('Shields up')
+  const shieldsSwitch = switchByLabel('Block incoming connections')
   shieldsSwitch.click()
   await wait(() => prefs.ShieldsUp && shieldsSwitch.selected, 'Shields up did not turn on')
   shieldsSwitch.click()
@@ -219,41 +230,44 @@ try {
   failSSH = false
   sshSwitch.click()
   await wait(() => sshSwitch.selected && sshSwitch.closest('.setting')?.querySelector('.setting-hint')?.textContent === 'ssh root@pixel', 'SSH switch did not turn on')
-  // Active settings show as one summary card on Home that opens Settings.
+  // Active settings show beside the Settings row on Home.
   document.querySelector('[aria-label="Back"]').click()
-  await wait(() => document.querySelector('.active-card')?.textContent.includes('Tailscale SSH'), 'Home did not show active Tailscale SSH')
-  document.querySelector('.active-card').click()
-  await wait(() => switchByLabel('Tailscale SSH')?.selected, 'Tapping Active card did not open Settings')
+  await wait(() => rowByLabel('Settings')?.textContent.includes('Tailscale SSH'), 'Home did not show active Tailscale SSH')
+  rowByLabel('Settings').click()
+  await wait(() => switchByLabel('Tailscale SSH')?.selected, 'Tapping Settings did not open it')
   switchByLabel('Tailscale SSH').click()
-  await wait(() => !prefs.RunSSH && !switchByLabel('Tailscale SSH').selected && document.querySelector('.notice')?.textContent === 'Tailscale SSH disabled', 'SSH switch did not turn off')
+  await wait(() => !prefs.RunSSH && !switchByLabel('Tailscale SSH').selected && idle(), 'SSH switch did not turn off')
 
   const awakeSwitch = switchByLabel('Keep awake')
   assert(awakeSwitch && !awakeSwitch.disabled && !awakeSwitch.selected, 'Keep awake switch should be enabled and off')
   awakeSwitch.click()
-  await wait(() => keepAwake && awakeSwitch.selected && document.querySelector('.notice')?.textContent === 'Keep awake enabled', 'Keep awake did not turn on')
+  await wait(() => keepAwake && awakeSwitch.selected && idle(), 'Keep awake did not turn on')
   awakeSwitch.click()
-  await wait(() => !keepAwake && !awakeSwitch.selected && document.querySelector('.notice')?.textContent === 'Keep awake disabled', 'Keep awake did not turn off')
+  await wait(() => !keepAwake && !awakeSwitch.selected && idle(), 'Keep awake did not turn off')
 
-  click('Devices')
-  await wait(() => document.querySelectorAll('.group h3').length === 3, 'Devices are not grouped by online state')
-  const groups = [...document.querySelectorAll('.group h3')].map(node => node.textContent)
-  assert(groups[0] === 'This device' && groups[1].startsWith('Online') && groups[2].startsWith('Offline'), `Wrong groups: ${groups}`)
-  assert(document.querySelector('.group .peer strong').textContent === 'pixel', 'This device row should show the MagicDNS name')
-  assert(document.querySelector('.group .peer small').textContent === 'Android · 100.64.0.1', `This device should read as Android: ${document.querySelector('.group .peer small').textContent}`)
-  assert(document.querySelector('.offline .peer-state').textContent === '3 days ago', 'Offline device lacks last seen')
-  assert(document.querySelector('.offline small').textContent === 'Windows · 100.64.0.9', `Row should show system and IPv4 only: ${document.querySelector('.offline small').textContent}`)
+  document.querySelector('[aria-label="Back"]').click()
+  await wait(() => document.querySelectorAll('.group h2').length === 2, 'Devices are not grouped by online state')
+  const groups = [...document.querySelectorAll('.group h2')].map(node => node.textContent)
+  assert(groups[0] === 'Online1' && groups[1] === 'Offline1', `Wrong groups: ${groups}`)
+  assert(document.querySelector('.online .peer-row').textContent === 'desktopLinux · 100.64.0.8', 'Online row should show name, system and address')
+  assert(document.querySelector('.offline .peer-row').textContent === 'laptopWindows3 days ago', 'Offline row should show name, system and last seen')
   document.querySelector('.offline .peer-row').click()
   await wait(() => document.querySelectorAll('.offline .copy-row').length === 3, 'Expanded row should offer name, IPv4 and IPv6')
   document.querySelector('.offline .copy-row').click()
   await wait(() => document.querySelector('.notice')?.textContent === 'Name copied', 'Copying the name did not confirm')
   assert(copied === 'laptop.tail.ts.net', `Copied the wrong value: ${copied}`)
+  assert(!document.querySelector('input[type=search]'), 'A short list does not need search')
+  status = { ...status, Peer: { ...status.Peer, ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`n${i}`, { HostName: `node-${i}`, DNSName: `node-${i}.tail.ts.net.`, OS: 'linux', Online: true, TailscaleIPs: [`100.64.1.${i}`] }])) } }
+  document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => document.querySelector('input[type=search]'), 'Device search is missing')
   const input = document.querySelector('input[type=search]')
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'WINDOWS')
   input.dispatchEvent(new Event('input', { bubbles: true }))
-  await wait(() => document.querySelectorAll('.peer strong').length === 1, 'Device search did not filter, or kept this device')
-  assert(document.querySelector('.peer strong').textContent === 'laptop', 'Device search selected the wrong peer')
-  click('Log')
+  await wait(() => document.querySelectorAll('.peer-name').length === 1, 'Device search did not filter')
+  assert(document.querySelector('.peer-name').textContent === 'laptop', 'Device search selected the wrong peer')
+  rowByLabel('Settings').click()
+  await wait(() => rowByLabel('Log'), 'Settings did not list the log')
+  rowByLabel('Log').click()
   await wait(() => document.querySelector('pre')?.textContent === 'daemon ready', 'Log did not load')
   failLog = true
   document.dispatchEvent(new Event('visibilitychange'))
@@ -261,17 +275,15 @@ try {
   failLog = false
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => !document.querySelector('[role=alert]'), 'Recovered log left a stale failure banner')
-  // System back returns from Log/Settings to Overview, and closes an open dialog instead of leaving the page.
+  // System back returns from Log to Settings to Home, and closes an open dialog instead of leaving the page.
   window.history.back()
-  await wait(() => document.querySelector('#device-heading'), 'Back from Log did not return to Overview')
-  document.querySelector('[aria-label="Settings"]').click()
-  await wait(() => switchByLabel('Keep awake'), 'Settings did not open for back test')
+  await wait(() => switchByLabel('Keep awake'), 'Back from Log did not return to Settings')
   window.history.back()
-  await wait(() => document.querySelector('#device-heading'), 'Back from Settings did not return to Overview')
-  document.querySelector('.exit-card').click()
+  await wait(() => document.querySelector('.hero'), 'Back from Settings did not return to Home')
+  rowByLabel('Exit node').click()
   await wait(() => document.querySelector('dialog[open]'), 'Exit node dialog did not open for back test')
   window.history.back()
-  await wait(() => !document.querySelector('dialog[open]') && document.querySelector('#device-heading'), 'Back did not close the open dialog on Overview')
+  await wait(() => !document.querySelector('dialog[open]') && document.querySelector('.hero'), 'Back did not close the open dialog on Home')
   document.title = 'WebUI checks passed'
   document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, no contact, sign in again, rename, exit nodes, settings page, turned on list, routes, MagicDNS, shields, SSH, keep awake, devices, search, log recovery.'
 } catch (error) {
