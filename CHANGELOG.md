@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.0
+
+- Merge Overview and Devices into one WebUI screen, with clearer labels and error messages.
+- Add a MagicDNS toggle in Settings.
+- Fix Tailscale freezing in the background after starting it from the WebUI.
+- Restart Tailscale automatically if it crashes, and cap its log file at 4 MiB.
+- Fix hosts sync waking up every second and slowing down shutdown.
+- Update Tailscale to 1.106.8.
+
 ## v1.1.0
 
 - Fix websites stalling for up to a minute after turning on an exit node.
