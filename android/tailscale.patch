@@ -2,7 +2,10 @@ diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
 index 2df7ed8..6b26c63 100644
 --- a/cmd/tailscaled/tailscaled.go
 +++ b/cmd/tailscaled/tailscaled.go
-@@ -837,0 +838,7 @@ func handleSubnetsInNetstack() bool {
+@@ -835,6 +835,13 @@ func handleSubnetsInNetstack() bool {
+ 	if distro.Get() == distro.Synology {
+ 		return true
+ 	}
 +	if runtime.GOOS == "linux" {
 +		// Android has no IP forwarding or forwarded-traffic routes, so handle
 +		// exit-node and subnet traffic in netstack via local sockets instead.
@@ -10,49 +13,103 @@ index 2df7ed8..6b26c63 100644
 +			return true
 +		}
 +	}
+ 	switch runtime.GOOS {
+ 	case "windows", "darwin", "openbsd", "solaris", "illumos":
+ 		// Enable on Windows and tailscaled-on-macOS (this doesn't
 diff --git a/feature/taildrop/paths.go b/feature/taildrop/paths.go
 index 76054ef..22ac32e 100644
 --- a/feature/taildrop/paths.go
 +++ b/feature/taildrop/paths.go
-@@ -27,0 +28,3 @@ func (e *Extension) setPlatformDefaultDirectFileRoot() {
+@@ -25,6 +25,9 @@ func (e *Extension) SetFileOps(fileOps FileOps) {
+ }
+ 
+ func (e *Extension) setPlatformDefaultDirectFileRoot() {
 +	if e.setAndroidFileOps() {
 +		return
 +	}
+ 	dg := distro.Get()
+ 
+ 	switch dg {
 diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
 index 014611a..a7cf32d 100644
 --- a/ipn/ipnlocal/local.go
 +++ b/ipn/ipnlocal/local.go
-@@ -259,0 +260,2 @@ type LocalBackend struct {
+@@ -257,6 +257,8 @@ func (sess *watchSession) Policy() *policyclient.PolicySnapshot { return sess.po
+ // into LocalBackend to advance the state machine, and advancing the
+ // state machine generates events back out to zero or more components.
+ type LocalBackend struct {
 +	androidHostsDone chan struct{} // closed when the Android hosts sync exits
 +
-@@ -778,0 +781,2 @@ func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, lo
+ 	// Elements that are thread-safe or constant after construction.
+ 	ctx         context.Context         // canceled by [LocalBackend.Shutdown]
+ 	ctxCancel   context.CancelCauseFunc // cancels ctx
+@@ -776,6 +778,8 @@ func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, lo
+ 		}
+ 	}
+ 
 +	b.startAndroidHosts()
 +
-@@ -1453,0 +1458 @@ func (b *LocalBackend) shutdown() {
+ 	return b, nil
+ }
+ 
+@@ -1451,6 +1455,7 @@ func (b *LocalBackend) shutdown() {
+ 		}
+ 	}
+ 	b.ctxCancel(errShutdown)
 +	b.shutdownAndroidHosts()
-@@ -3827,0 +3833 @@ func internalAndExternalInterfacesFrom(il netmon.InterfaceList, goos string) (in
+ 	b.currentNode().shutdown(errShutdown)
+ 	b.extHost.Shutdown()
+ 	b.e.Close()
+@@ -3825,6 +3830,7 @@ func internalAndExternalInterfacesFrom(il netmon.InterfaceList, goos string) (in
+ 	// We use an IPSetBuilder here to canonicalize the prefixes
+ 	// and to remove any duplicate entries.
+ 	var internalBuilder, externalBuilder netipx.IPSetBuilder
 +	tetherIfaces := androidTetherInterfaces()
-@@ -3835 +3841 @@ func internalAndExternalInterfacesFrom(il netmon.InterfaceList, goos string) (in
+ 	if err := il.ForeachInterfaceAddress(func(iface netmon.Interface, pfx netip.Prefix) {
+ 		if tsaddr.IsTailscaleIP(pfx.Addr()) {
+ 			return
+@@ -3832,7 +3838,7 @@ func internalAndExternalInterfacesFrom(il netmon.InterfaceList, goos string) (in
+ 		if pfx.IsSingleIP() {
+ 			return
+ 		}
 -		if iface.IsLoopback() {
 +		if iface.IsLoopback() || isAndroidTetherIface(iface.Name, tetherIfaces) {
-@@ -8683,0 +8690,3 @@ func (b *LocalBackend) updateSELinuxHealthWarning() {
+ 			internalBuilder.AddPrefix(pfx)
+ 			return
+ 		}
+@@ -8681,6 +8687,9 @@ func (b *LocalBackend) sshServerOrInit() (_ SSHServer, err error) {
+ })
+ 
+ func (b *LocalBackend) updateSELinuxHealthWarning() {
 +	if _, err := os.Stat("/dev/__properties__"); err == nil {
 +		return
 +	}
+ 	if hostinfo.IsSELinuxEnforcing() {
+ 		b.health.SetUnhealthy(warnSSHSELinuxWarnable, nil)
+ 	} else {
 diff --git a/net/dns/manager_linux.go b/net/dns/manager_linux.go
 index 392b64b..5f8c3e9 100644
 --- a/net/dns/manager_linux.go
 +++ b/net/dns/manager_linux.go
-@@ -70,0 +71,4 @@ func NewOSConfigurator(logf logger.Logf, health *health.Tracker, bus *eventbus.B
+@@ -68,6 +68,10 @@ func NewOSConfigurator(logf logger.Logf, health *health.Tracker, bus *eventbus.B
+ 	if !buildfeatures.HasDNS || distro.Get() == distro.JetKVM {
+ 		return NewNoopManager()
+ 	}
 +	// Android keeps its own DNS. MagicDNS names go into a hosts file instead.
 +	if _, err := os.Stat("/dev/__properties__"); err == nil {
 +		return NewNoopManager()
 +	}
+ 
+ 	env := newOSConfigEnv{
+ 		fs:              directFS{},
 diff --git a/net/dns/resolver/tsdns.go b/net/dns/resolver/tsdns.go
 index 5a79143..350bee1 100644
 --- a/net/dns/resolver/tsdns.go
 +++ b/net/dns/resolver/tsdns.go
-@@ -532,0 +533,13 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
+@@ -530,6 +530,19 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
+ 		// want to blend in everything from scutil --dns.
+ 		fallthrough
+ 	case "linux", "freebsd", "openbsd", "illumos", "solaris", "ios":
 +		if runtime.GOOS == "linux" && net.DefaultResolver.Dial != nil {
 +			// Android has no /etc/resolv.conf, so forward raw peer DNS queries
 +			// through feature/androiddns's framed net.DefaultResolver.Dial hook.
@@ -66,7 +123,13 @@ index 5a79143..350bee1 100644
 +			}
 +		}
 +
-@@ -572,0 +586,35 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
+ 		nameserver, err := stubResolverForOS()
+ 		if err != nil {
+ 			r.logf("stubResolverForOS: %v", err)
+@@ -570,6 +583,41 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
+ 	}
+ }
+ 
 +func queryViaResolverDial(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), q []byte) ([]byte, error) {
 +	if len(q) > 0xffff {
 +		return nil, errors.New("DNS query too large")
@@ -102,89 +165,176 @@ index 5a79143..350bee1 100644
 +	return ans, nil
 +}
 +
+ var debugExitNodeDNSNetPkg = envknob.RegisterBool("TS_DEBUG_EXIT_NODE_DNS_NET_PKG")
+ 
+ // handleExitNodeDNSQueryWithNetPkg takes a DNS query message in q and
 diff --git a/ssh/tailssh/incubator.go b/ssh/tailssh/incubator.go
 index 7f57271..7374133 100644
 --- a/ssh/tailssh/incubator.go
 +++ b/ssh/tailssh/incubator.go
-@@ -553,0 +554,3 @@ func shouldAttemptLoginShell(dlogf logger.Logf, ia incubatorArgs) bool {
+@@ -551,6 +551,9 @@ func handleSFTPInProcess(dlogf logger.Logf, ia incubatorArgs) error {
+ // the incubator to launch the shell.
+ // See http://github.com/tailscale/tailscale/issues/4908.
+ func shouldAttemptLoginShell(dlogf logger.Logf, ia incubatorArgs) bool {
 +	if isAndroid() {
 +		return false
 +	}
-@@ -1185,0 +1189,3 @@ func (ss *sshSession) startWithPTY(envFile *os.File) (ptyFile, tty *os.File, err
+ 	if ia.forceV1Behavior && ia.isSFTP {
+ 		// v1 behavior did not run SFTP within a login shell.
+ 		dlogf("Forcing v1 behavior, won't use login shell for SFTP")
+@@ -1183,6 +1186,9 @@ func resizeWindow(ctx context.Context, f *os.File, winCh <-chan gliderssh.Window
+ // startWithPTY starts the session with a pseudo-terminal as its stdio.
+ // On the monitor path, the PTY child descriptors are passed via SCM_RIGHTS.
+ func (ss *sshSession) startWithPTY(envFile *os.File) (ptyFile, tty *os.File, err error) {
 +	if err := androidPTYAllowed(); err != nil {
 +		return nil, nil, err
 +	}
-@@ -1259,0 +1266 @@ func (ss *sshSession) startWithPTY(envFile *os.File) (ptyFile, tty *os.File, err
+ 	ptyReq := ss.ptyReq
+ 	cmd := ss.cmd
+ 	if cmd == nil {
+@@ -1257,6 +1263,7 @@ func (ss *sshSession) startWithPTY(envFile *os.File) (ptyFile, tty *os.File, err
+ 	if ctlErr != nil {
+ 		return nil, nil, fmt.Errorf("ptyRawConn.Control func: %w", ctlErr)
+ 	}
 +	chownAndroidPTY(tty, ss.conn.localUser)
+ 	updateStringInSlice(cmd.Args, "--has-tty=false", "--has-tty=true")
+ 	if ptyName, err := ptyName(ptyFile); err == nil {
+ 		updateStringInSlice(cmd.Args, "--tty-name=", "--tty-name="+ptyName)
 diff --git a/ssh/tailssh/process_unix.go b/ssh/tailssh/process_unix.go
 index 70df04b..72cc512 100644
 --- a/ssh/tailssh/process_unix.go
 +++ b/ssh/tailssh/process_unix.go
-@@ -149,0 +150,3 @@ func systemHostKeyFile(typ string) string {
+@@ -147,6 +147,9 @@ func systemHostKeyFile(typ string) string {
+ 	if os.Geteuid() != 0 {
+ 		return ""
+ 	}
 +	if p, ok := androidSystemHostKeyFile(typ); ok {
 +		return p
 +	}
+ 	return "/etc/ssh/ssh_host_" + typ + "_key"
+ }
+ 
 diff --git a/ssh/tailssh/user_unix.go b/ssh/tailssh/user_unix.go
 index d482b09..4e78219 100644
 --- a/ssh/tailssh/user_unix.go
 +++ b/ssh/tailssh/user_unix.go
-@@ -85,0 +86,3 @@ func defaultPathForUser(u *userMeta) string {
+@@ -83,6 +83,9 @@ func defaultPathForUser(u *userMeta) string {
+ 	if s := defaultPathTmpl(); s != "" {
+ 		return expandDefaultPathTmpl(s, &u.User)
+ 	}
 +	if p, ok := androidDefaultPath(); ok {
 +		return p
 +	}
+ 	if runtime.GOOS == "plan9" {
+ 		return "/bin"
+ 	}
 diff --git a/tsconst/linuxfw.go b/tsconst/linuxfw.go
 index 3a7a4cf..4f6410e 100644
 --- a/tsconst/linuxfw.go
 +++ b/tsconst/linuxfw.go
-@@ -31,2 +31,2 @@
+@@ -28,16 +28,16 @@
+ 	//
+ 	// We claim bits 16:23 entirely. For now we only use the lower four
+ 	// bits, leaving the higher 4 bits for future use.
 -	LinuxFwmarkMask    = "0xff0000"
 -	LinuxFwmarkMaskNum = 0xff0000
 +	LinuxFwmarkMask    = "0xf000000"
 +	LinuxFwmarkMaskNum = 0xf000000
-@@ -36,2 +36,2 @@
+ 
+ 	// Packet is from Tailscale and to a subnet route destination, so
+ 	// is allowed to be routed through this machine.
 -	LinuxSubnetRouteMark    = "0x40000"
 -	LinuxSubnetRouteMarkNum = 0x40000
 +	LinuxSubnetRouteMark    = "0x4000000"
 +	LinuxSubnetRouteMarkNum = 0x4000000
-@@ -41,2 +41,2 @@
+ 
+ 	// Packet was originated by tailscaled itself, and must not be
+ 	// routed over the Tailscale network.
 -	LinuxBypassMark    = "0x80000"
 -	LinuxBypassMarkNum = 0x80000
 +	LinuxBypassMark    = "0x8000000"
 +	LinuxBypassMarkNum = 0x8000000
+ )
 diff --git a/util/linuxfw/iptables_runner.go b/util/linuxfw/iptables_runner.go
 index ad983fb..c1707f6 100644
 --- a/util/linuxfw/iptables_runner.go
 +++ b/util/linuxfw/iptables_runner.go
-@@ -173,0 +174 @@ func (i *iptablesRunner) AddHooks() error {
+@@ -171,6 +171,7 @@ func (i *iptablesRunner) AddHooks() error {
+ 			return err
+ 		}
+ 	}
 +	i.addAndroidRawHooks()
-@@ -207,0 +209 @@ func (i *iptablesRunner) AddChains() error {
+ 	return nil
+ }
+ 
+@@ -205,6 +206,7 @@ func (i *iptablesRunner) AddChains() error {
+ 			return err
+ 		}
+ 	}
 +	i.addAndroidRawChains()
-@@ -261,0 +264,3 @@ func (i *iptablesRunner) addBase4(tunname string) error {
+ 
+ 	return nil
+ }
+@@ -259,6 +261,9 @@ func (i *iptablesRunner) addBase4(tunname string) error {
+ 	if err := i.ipt4.Append("filter", "ts-forward", args...); err != nil {
+ 		return fmt.Errorf("adding %v in v4/filter/ts-forward: %w", args, err)
+ 	}
 +	if err := i.addAndroidBase4(tunname); err != nil {
 +		return err
 +	}
-@@ -374,0 +380,3 @@ func (i *iptablesRunner) addBase6(tunname string) error {
+ 
+ 	return nil
+ }
+@@ -372,6 +377,9 @@ func (i *iptablesRunner) addBase6(tunname string) error {
+ 	if err := i.ipt6.Append("filter", "ts-forward", args...); err != nil {
+ 		return fmt.Errorf("adding %v in v6/filter/ts-forward: %w", args, err)
+ 	}
 +	if err := i.addAndroidBase6(tunname); err != nil {
 +		return err
 +	}
-@@ -394,0 +403 @@ func (i *iptablesRunner) DelChains() error {
+ 
+ 	return nil
+ }
+@@ -392,6 +400,7 @@ func (i *iptablesRunner) DelChains() error {
+ 			return err
+ 		}
+ 	}
 +	i.delAndroidRawChains()
-@@ -426,0 +436 @@ func (i *iptablesRunner) DelBase() error {
+ 
+ 	return nil
+ }
+@@ -424,6 +433,7 @@ func (i *iptablesRunner) DelBase() error {
+ 			return err
+ 		}
+ 	}
 +	i.delAndroidRawBase()
-@@ -446,0 +457 @@ func (i *iptablesRunner) DelHooks(logf logger.Logf) error {
+ 
+ 	return nil
+ }
+@@ -444,6 +454,7 @@ func (i *iptablesRunner) DelHooks(logf logger.Logf) error {
+ 			return err
+ 		}
+ 	}
 +	i.delAndroidRawHooks(logf)
-@@ -541,3 +552,2 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+ 
+ 	return nil
+ }
+@@ -538,21 +549,19 @@ func (i *iptablesRunner) DelStatefulRule(tunname string) error {
+ // mangle/OUTPUT (to save marks to conntrack) before rp_filter checks, enabling
+ // proper routing table lookups for exit nodes and subnet routers.
+ func (i *iptablesRunner) AddConnmarkSaveRule() error {
 -	// Check if rules already exist (idempotency)
 -	for _, ipt := range i.getTables() {
 -		rules, err := ipt.List("mangle", "PREROUTING")
 +	hasConnmarkRule := func(ipt iptablesInterface, chain, action string) bool {
 +		rules, err := ipt.List("mangle", chain)
-@@ -545 +555 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+ 		if err != nil {
 -			continue
 +			return false
-@@ -547 +556,0 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+ 		}
 -		// Look for existing connmark restore rule
-@@ -550,4 +559,3 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+ 		for _, rule := range rules {
+ 			if strings.Contains(rule, "CONNMARK") &&
 -				strings.Contains(rule, "restore-mark") &&
 -				strings.Contains(rule, "ctmask 0xff0000") {
 -				// Rules already exist, skip adding
@@ -192,59 +342,103 @@ index ad983fb..c1707f6 100644
 +				strings.Contains(rule, action) &&
 +				strings.Contains(rule, "ctmask "+fwmarkMask) {
 +				return true
-@@ -555,0 +564 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+ 			}
+ 		}
 +		return false
-@@ -562,0 +572,3 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+ 	}
+ 
+ 	// mangle/PREROUTING: Restore mark from conntrack for ESTABLISHED/RELATED connections
+@@ -560,6 +569,9 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+ 	// The connmark check ensures we only restore when Tailscale has marked the connection,
+ 	// preventing us from wiping mark bits set by other systems when ct mark is zero.
+ 	for _, ipt := range i.getTables() {
 +		if hasConnmarkRule(ipt, "PREROUTING", "restore-mark") {
 +			continue
 +		}
-@@ -579,0 +592,3 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+ 		args := []string{
+ 			"-m", "conntrack",
+ 			"--ctstate", "ESTABLISHED,RELATED",
+@@ -577,6 +589,9 @@ func (i *iptablesRunner) AddConnmarkSaveRule() error {
+ 
+ 	// mangle/OUTPUT: Save mark to conntrack for NEW connections with non-zero marks
+ 	for _, ipt := range i.getTables() {
 +		if hasConnmarkRule(ipt, "OUTPUT", "save-mark") {
 +			continue
 +		}
+ 		args := []string{
+ 			"-m", "conntrack",
+ 			"--ctstate", "NEW",
 diff --git a/util/linuxfw/iptables_runner_test.go b/util/linuxfw/iptables_runner_test.go
 index f310800..429122a 100644
 --- a/util/linuxfw/iptables_runner_test.go
 +++ b/util/linuxfw/iptables_runner_test.go
-@@ -371 +371 @@ func TestAddAndDelConnmarkSaveRule(t *testing.T) {
+@@ -368,22 +368,22 @@ func TestAddAndDelConnmarkSaveRule(t *testing.T) {
+ 		"-m", "conntrack",
+ 		"--ctstate", "ESTABLISHED,RELATED",
+ 		"-m", "connmark",
 -		"!", "--mark", "0x0/0xff0000",
 +		"!", "--mark", "0x0/" + tsconst.LinuxFwmarkMask,
-@@ -374,2 +374,2 @@ func TestAddAndDelConnmarkSaveRule(t *testing.T) {
+ 		"-j", "CONNMARK",
+ 		"--restore-mark",
 -		"--nfmask", "0xff0000",
 -		"--ctmask", "0xff0000",
 +		"--nfmask", tsconst.LinuxFwmarkMask,
 +		"--ctmask", tsconst.LinuxFwmarkMask,
-@@ -382 +382 @@ func TestAddAndDelConnmarkSaveRule(t *testing.T) {
+ 	}
+ 
+ 	outputArgs := []string{
+ 		"-m", "conntrack",
+ 		"--ctstate", "NEW",
+ 		"-m", "mark",
 -		"!", "--mark", "0x0/0xff0000",
 +		"!", "--mark", "0x0/" + tsconst.LinuxFwmarkMask,
-@@ -385,2 +385,2 @@ func TestAddAndDelConnmarkSaveRule(t *testing.T) {
+ 		"-j", "CONNMARK",
+ 		"--save-mark",
 -		"--nfmask", "0xff0000",
 -		"--ctmask", "0xff0000",
 +		"--nfmask", tsconst.LinuxFwmarkMask,
 +		"--ctmask", tsconst.LinuxFwmarkMask,
+ 	}
+ 
+ 	t.Run("with_ipv6", func(t *testing.T) {
 diff --git a/util/osuser/group_ids.go b/util/osuser/group_ids.go
 index 4d43f2d..70cbbef 100644
 --- a/util/osuser/group_ids.go
 +++ b/util/osuser/group_ids.go
-@@ -37,0 +38,4 @@ func GetGroupIds(user *user.User) ([]string, error) {
+@@ -35,6 +35,10 @@ func GetGroupIds(user *user.User) ([]string, error) {
+ 		return []string{"0"}, nil
+ 	}
+ 
 +	if ids, ok := androidGroupIDs(user); ok {
 +		return ids, nil
 +	}
 +
+ 	if ids, err := getGroupIdsWithId(user.Username); err == nil {
+ 		return ids, nil
+ 	}
 diff --git a/util/osuser/user.go b/util/osuser/user.go
 index fccaae4..5be1efd 100644
 --- a/util/osuser/user.go
 +++ b/util/osuser/user.go
-@@ -103,0 +104,4 @@ func lookup(usernameOrUID string, std lookupStd, wantShell bool) (*user.User, st
+@@ -101,6 +101,10 @@ func lookup(usernameOrUID string, std lookupStd, wantShell bool) (*user.User, st
+ 		return u, shell, nil
+ 	}
+ 
 +	if u, shell, ok, err := lookupAndroidUser(usernameOrUID, wantShell); ok {
 +		return u, shell, err
 +	}
 +
+ 	if runtime.GOOS == "plan9" {
+ 		return &user.User{
+ 			Uid:      "0",
 diff --git a/wgengine/netstack/netstack_userping.go b/wgengine/netstack/netstack_userping.go
 index d42c8fb..db4601e 100644
 --- a/wgengine/netstack/netstack_userping.go
 +++ b/wgengine/netstack/netstack_userping.go
-@@ -59,0 +60,9 @@ func (ns *Impl) sendOutboundUserPing(dstIP netip.Addr, timeout time.Duration) er
+@@ -57,6 +57,15 @@ func (ns *Impl) sendOutboundUserPing(dstIP netip.Addr, timeout time.Duration) er
+ 		}
+ 		err = exec.Command(ping, "-c", "1", "-w", "3", dstIP.String()).Run()
+ 	default:
 +		if runtime.GOOS == "linux" {
 +			if _, statErr := os.Stat("/dev/__properties__"); statErr == nil {
 +				ping := "/system/bin/ping"
@@ -254,15 +448,24 @@ index d42c8fb..db4601e 100644
 +				return exec.Command(ping, "-c", "1", "-w", "3", dstIP.String()).Run()
 +			}
 +		}
+ 		ping := "ping"
+ 		if isSynology {
+ 			ping = "/bin/ping"
 diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
 index 0d23572..35b62c2 100644
 --- a/wgengine/router/osrouter/router_linux.go
 +++ b/wgengine/router/osrouter/router_linux.go
-@@ -369,2 +369 @@ func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {
+@@ -366,12 +366,31 @@ func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {
+ 
+ 	time.AfterFunc(rr.Delay()+250*time.Millisecond, func() {
+ 		if r.ruleRestorePending.Swap(false) && !r.closed.Load() {
 -			r.logf("somebody (likely systemd-networkd) deleted ip rules; restoring Tailscale's")
 -			r.justAddIPRules()
 +			r.restoreRulesAndHooks()
-@@ -374,0 +374,20 @@ func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {
+ 		}
+ 	})
+ }
+ 
 +func (r *linuxRouter) restoreRulesAndHooks() {
 +	r.mu.Lock()
 +	defer r.mu.Unlock()
@@ -283,12 +486,24 @@ index 0d23572..35b62c2 100644
 +	}
 +}
 +
-@@ -399,0 +419,4 @@ func (r *linuxRouter) Close() error {
+ func (r *linuxRouter) Up() error {
+ 	r.mu.Lock()
+ 	defer r.mu.Unlock()
+@@ -397,6 +416,10 @@ func (r *linuxRouter) Close() error {
+ 	}
+ 	r.eventClient.Close()
+ 
 +	if isAndroidOS() {
 +		syncAndroidTetherOffload(r.logf, false)
 +	}
 +
-@@ -615,0 +639,20 @@ func (r *linuxRouter) Set(cfg *router.Config) error {
+ 	// Clean up connmark rules
+ 	if err := r.nfr.DelConnmarkSaveRule(); err != nil {
+ 		r.logf("warning: failed to delete connmark rules: %v", err)
+@@ -613,6 +636,26 @@ func (r *linuxRouter) Set(cfg *router.Config) error {
+ 		}
+ 	}
+ 
 +	if netfilterOn && isAndroidOS() && r.nfr != nil {
 +		// Re-ensure built-in hooks in case Android netd flushed chains.
 +		if err := r.nfr.AddHooks(); err != nil {
@@ -309,7 +524,13 @@ index 0d23572..35b62c2 100644
 +		syncAndroidTetherOffload(r.logf, hasDefaultRoute(cfg.Routes))
 +	}
 +
-@@ -1655,0 +1699,29 @@ func mustRouteTable(num int) RouteTable {
+ 	return errors.Join(errs...)
+ }
+ 
+@@ -1653,9 +1696,41 @@ func mustRouteTable(num int) RouteTable {
+ 	},
+ }
+ 
 +var isAndroidOS = func() bool {
 +	_, err := os.Stat("/dev/__properties__")
 +	return err == nil
@@ -339,11 +560,19 @@ index 0d23572..35b62c2 100644
 +	},
 +}
 +
-@@ -1658,0 +1731,3 @@ func ipRules() []netlink.Rule {
+ // ipRules returns the appropriate list of ip rules to be used by Tailscale. See
+ // comments on baseIPRules and ubntIPRules for more details.
+ func ipRules() []netlink.Rule {
 +	if isAndroidOS() {
 +		return androidIPRules
 +	}
-@@ -1679 +1754,11 @@ func (r *linuxRouter) justAddIPRules() error {
+ 	if getDistroFunc() == distro.UBNT {
+ 		return ubntIPRules
+ 	}
+@@ -1676,9 +1751,18 @@ func (r *linuxRouter) justAddIPRules() error {
+ 			// Note: r is a value type here; safe to mutate it.
+ 			ru.Family = family.netlinkInt()
+ 			if ru.Mark != 0 {
 -				ru.Mask = tsconst.LinuxFwmarkMaskNum
 +				if ru.Mask == 0 {
 +					ru.Mask = tsconst.LinuxFwmarkMaskNum
@@ -356,38 +585,78 @@ index 0d23572..35b62c2 100644
 +				ru.Goto += r.ipPolicyPrefBase
 +			} else {
 +				ru.Goto = -1
-@@ -1681 +1765,0 @@ func (r *linuxRouter) justAddIPRules() error {
+ 			}
 -			ru.Goto = -1
-@@ -1709,0 +1794,3 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
+ 			ru.SuppressIfgroup = -1
+ 			ru.SuppressPrefixlen = -1
+ 			ru.Flow = -1
+@@ -1707,18 +1791,30 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
+ 				"rule", "add",
+ 				"pref", strconv.Itoa(rule.Priority + r.ipPolicyPrefBase),
+ 			}
 +			if rule.Invert {
 +				args = append(args, "not")
 +			}
-@@ -1712 +1799,5 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
+ 			if rule.Mark != 0 {
+ 				if r.fwmaskWorks() {
 -					args = append(args, "fwmark", fmt.Sprintf("0x%x/%s", rule.Mark, tsconst.LinuxFwmarkMask))
 +					mask := rule.Mask
 +					if mask == 0 {
 +						mask = tsconst.LinuxFwmarkMaskNum
 +					}
 +					args = append(args, "fwmark", fmt.Sprintf("0x%x/0x%x", rule.Mark, mask))
-@@ -1716,0 +1808,3 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
+ 				} else {
+ 					args = append(args, "fwmark", fmt.Sprintf("0x%x", rule.Mark))
+ 				}
+ 			}
 +			if rule.Goto > 0 {
 +				args = append(args, "goto", strconv.Itoa(rule.Goto+r.ipPolicyPrefBase))
 +			}
-@@ -1721,0 +1816,2 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
+ 			if rule.Table != 0 {
+ 				args = append(args, "table", mustRouteTable(rule.Table).ipCmdArg())
+ 			}
+ 			if rule.Type == unix.RTN_UNREACHABLE {
+ 				args = append(args, "type", "unreachable")
 +			} else if rule.Type == unix.FR_ACT_NOP {
 +				args = append(args, "nop")
-@@ -1750,0 +1847 @@ func (r *linuxRouter) delIPRules() error {
+ 			}
+ 			rg.Run(args...)
+ 		}
+@@ -1748,8 +1844,10 @@ func (r *linuxRouter) delIPRules() error {
+ 		return r.delIPRulesWithIPCommand()
+ 	}
+ 	var errAcc error
 +	rules := ipRules()
-@@ -1752 +1849,2 @@ func (r *linuxRouter) delIPRules() error {
+ 	for _, family := range r.addrFamilies() {
 -		for _, ru := range ipRules() {
 +		for i := len(rules) - 1; i >= 0; i-- {
 +			ru := rules[i]
-@@ -1788,0 +1887 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
+ 			// Note: r is a value type here; safe to mutate it.
+ 			// When deleting rules, we want to be a bit specific (mention which
+ 			// table we were routing to) but not *too* specific (fwmarks, etc).
+@@ -1786,13 +1884,15 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
+ 	// unknown rules during deletion.
+ 	rg := newRunGroup([]int{2, 254}, r.cmd)
+ 
 +	rules := ipRules()
-@@ -1795 +1894,2 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
+ 	for _, family := range r.addrFamilies() {
+ 		// When deleting rules, we want to be a bit specific (mention which
+ 		// table we were routing to) but not *too* specific (fwmarks, etc).
+ 		// That leaves us some flexibility to change these values in later
+ 		// versions without having ongoing hacks for every possible
+ 		// combination.
 -		for _, rule := range ipRules() {
 +		for i := len(rules) - 1; i >= 0; i-- {
 +			rule := rules[i]
-@@ -1803 +1903 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
+ 			args := []string{
+ 				"ip", family.dashArg(),
+ 				"rule", "del",
+@@ -1800,7 +1900,7 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
+ 			}
+ 			if rule.Table != 0 {
+ 				args = append(args, "table", mustRouteTable(rule.Table).ipCmdArg())
 -			} else {
 +			} else if rule.Type == unix.RTN_UNREACHABLE {
+ 				args = append(args, "type", "unreachable")
+ 			}
+ 			rg.Run(args...)

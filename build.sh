@@ -11,9 +11,9 @@ fi
 [ "$(git -C "$SOURCE" rev-parse HEAD)" = "$REVISION" ] || { printf 'Unexpected Tailscale revision\n' >&2; exit 1; }
 PATCH_FILE="$PWD/android/tailscale.patch"
 if [ -z "$(git -C "$SOURCE" status --porcelain)" ]; then
-    git -C "$SOURCE" apply --unidiff-zero "$PATCH_FILE"
+    git -C "$SOURCE" apply "$PATCH_FILE"
 else
-    git -C "$SOURCE" diff --src-prefix=a/ --dst-prefix=b/ --unified=0 --no-color | cmp -s - "$PATCH_FILE" ||
+    git -C "$SOURCE" diff --src-prefix=a/ --dst-prefix=b/ --unified=3 --no-color | cmp -s - "$PATCH_FILE" ||
         { printf 'Tailscale source has unexpected local changes\n' >&2; exit 1; }
 fi
 # The overlay adds the Android files to the checkout without copying them in.
