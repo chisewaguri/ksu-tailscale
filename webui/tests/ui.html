@@ -143,7 +143,7 @@ try {
   status = live
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => state() === 'Connected', 'Finishing sign-in did not show Connected')
-  rowByLabel('Settings').click()
+  document.querySelector('[aria-label="Settings"]').click()
   await wait(() => rowByLabel('Name'), 'Settings did not show the device name')
   rowByLabel('Name').click()
   const nameInput = document.querySelector('dialog input')
@@ -194,8 +194,8 @@ try {
   await wait(() => document.querySelector('.group h2')?.textContent === 'Online1', 'Peers did not restore')
 
   document.querySelector('dialog[open] md-text-button')?.click()
-  assert(rowByLabel('Settings').querySelector('.value').textContent === '', 'Home should not list anything as active yet')
-  rowByLabel('Settings').click()
+  assert(!rowByLabel('Block incoming connections'), 'Home should not warn about blocked connections yet')
+  document.querySelector('[aria-label="Settings"]').click()
   await wait(() => switchByLabel('Run as exit node'), 'Settings page did not open')
   // Run as exit node (with rollback + approval + external off).
   const exitSwitch = switchByLabel('Run as exit node')
@@ -257,11 +257,11 @@ try {
   prefs = { ...prefs, ShieldsUp: true }
   document.dispatchEvent(new Event('visibilitychange'))
   await wait(() => sshSwitch.closest('.setting').querySelector('.setting-hint').textContent === 'Blocked by the switch below', 'SSH did not say it is blocked')
-  // Active settings show beside the Settings row on Home.
+  // Blocked connections show on Home, because they explain why nobody can reach the phone.
   document.querySelector('[aria-label="Back"]').click()
-  await wait(() => rowByLabel('Settings')?.querySelector('.value').textContent === 'Block incoming connections, Tailscale SSH', 'Home did not show active Tailscale SSH')
-  rowByLabel('Settings').click()
-  await wait(() => switchByLabel('Tailscale SSH')?.selected && idle(), 'Tapping Settings did not open it')
+  await wait(() => rowByLabel('Block incoming connections')?.querySelector('.value').textContent === 'On', 'Home did not warn about blocked connections')
+  rowByLabel('Block incoming connections').click()
+  await wait(() => switchByLabel('Tailscale SSH')?.selected && idle(), 'Tapping the warning did not open Settings')
   prefs = { ...prefs, ShieldsUp: false }
   switchByLabel('Tailscale SSH').click()
   await wait(() => !prefs.RunSSH && !switchByLabel('Tailscale SSH').selected && idle(), 'SSH switch did not turn off')
@@ -294,7 +294,7 @@ try {
   input.dispatchEvent(new Event('input', { bubbles: true }))
   await wait(() => document.querySelectorAll('.peer-name').length === 1, 'Device search did not filter')
   assert(document.querySelector('.peer-name').textContent === 'laptop', 'Device search selected the wrong peer')
-  rowByLabel('Settings').click()
+  document.querySelector('[aria-label="Settings"]').click()
   await wait(() => rowByLabel('Log'), 'Settings did not list the log')
   rowByLabel('Log').click()
   await wait(() => document.querySelector('pre')?.textContent === 'daemon ready', 'Log did not load')

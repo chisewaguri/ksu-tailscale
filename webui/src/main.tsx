@@ -25,6 +25,7 @@ declare module 'react' {
 }
 
 const icons = {
+  settings: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.48.48 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z',
   phone: 'M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z',
   computer: 'M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z',
   tv: 'M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z',
@@ -51,7 +52,6 @@ const states: Record<string, { title: string; tone: Tone; hint?: string }> = {
   NoState: { title: 'Connecting', tone: 'busy' },
 }
 
-// Shared by the Settings page and the Settings row on the home page.
 const labels = {
   dns: 'MagicDNS',
   routes: 'Accept subnet routes',
@@ -327,12 +327,6 @@ function App() {
   // Shields up drops the connection before Tailscale SSH sees it.
   const sshBlocked = prefs.ssh && prefs.shieldsUp
   const sshHint = sshBlocked ? 'Blocked by the switch below' : prefs.ssh && selfName ? `ssh root@${selfName}` : undefined
-  const enabledSettings = [
-    prefs.shieldsUp && labels.shields,
-    prefs.ssh && labels.ssh,
-    prefs.acceptRoutes && labels.routes,
-    keepAwake && labels.awake,
-  ].filter(Boolean).join(', ')
   const needle = query.trim().toLowerCase()
   const matches = (peer: Peer) => !needle || [machineName(peer), peer.HostName, peer.DNSName, peer.OS, osLabel(peer.OS), ...(peer.TailscaleIPs ?? [])]
     .some((value) => value?.toLowerCase().includes(needle))
@@ -416,6 +410,7 @@ function App() {
       <header>
         {page !== 'home' && <button className="icon-button" onClick={() => window.history.back()} aria-label="Back"><Icon d={icons.back} /></button>}
         <h1 ref={heading} tabIndex={-1}>{{ home: self?.DNSName ? selfName : 'Tailscale', settings: 'Settings', log: 'Log' }[page]}</h1>
+        {page === 'home' && <button className="icon-button" onClick={() => navigate('settings')} aria-label="Settings"><Icon d={icons.settings} /></button>}
         {page === 'log' && <md-text-button disabled={!log} onClick={() => { if (log) void copy(log, 'Log') }}>Copy</md-text-button>}
       </header>
       <main aria-busy={busy}>
@@ -448,7 +443,7 @@ function App() {
               disabled={busy}
               onClick={() => prefs.advertiseExitNode ? navigate('settings') : openDialog('exit-node')}
             />}
-            <Row label="Settings" value={enabledSettings} onClick={() => navigate('settings')} />
+            {live && prefs.shieldsUp && <Row label={labels.shields} value="On" warn onClick={() => navigate('settings')} />}
           </div>
 
           {live && <>

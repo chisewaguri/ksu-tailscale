@@ -74,6 +74,7 @@ h1 { flex: 1; min-width: 0; padding-left: 16px; font-size: 20px; font-weight: 50
 .icon-button { display: grid; place-items: center; width: 44px; height: 44px; margin-left: 4px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
 .icon-button + h1 { padding-left: 4px; }
 h1:focus { outline: none; }
+h1 + .icon-button { margin: 0 6px 0 0; }
 .icon-button svg { width: 24px; height: 24px; }
 .icon-button:active { background: var(--md-sys-color-surface-container-highest); }
 main { max-width: 640px; margin: auto; padding: 0 16px calc(24px + var(--window-inset-bottom, env(safe-area-inset-bottom, 0px))); }
@@ -104,6 +105,7 @@ main { max-width: 640px; margin: auto; padding: 0 16px calc(24px + var(--window-
 /* Every list is one card with hairlines between its rows. */
 .card { border-radius: 20px; background: var(--md-sys-color-surface-container); overflow: hidden; }
 .hero ~ .card { margin-top: 12px; }
+.card:empty { display: none; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 52px; padding: 8px 16px; border: 0; background: transparent; text-align: left; }
 button.row { cursor: pointer; }
 button.row:active:not(:disabled) { background: var(--md-sys-color-surface-container-high); }
