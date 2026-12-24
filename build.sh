@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-VERSION=1.106.4
-REVISION=495fc46e0376ace00c2c941cafd9d43a7be01e73
+VERSION=1.106.8
+REVISION=0b1472be1ee128b85c6214f3076941d7ac5f877e
 SOURCE="$PWD/build/source"
 mkdir -p build
 if [ ! -d "$SOURCE" ]; then

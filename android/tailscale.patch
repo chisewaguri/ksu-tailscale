@@ -31,7 +31,7 @@ index 76054ef..22ac32e 100644
  
  	switch dg {
 diff --git a/ipn/ipnlocal/local.go b/ipn/ipnlocal/local.go
-index 014611a..a7cf32d 100644
+index 1752c7e..2279eeb 100644
 --- a/ipn/ipnlocal/local.go
 +++ b/ipn/ipnlocal/local.go
 @@ -257,6 +257,8 @@ func (sess *watchSession) Policy() *policyclient.PolicySnapshot { return sess.po
@@ -43,7 +43,7 @@ index 014611a..a7cf32d 100644
  	// Elements that are thread-safe or constant after construction.
  	ctx         context.Context         // canceled by [LocalBackend.Shutdown]
  	ctxCancel   context.CancelCauseFunc // cancels ctx
-@@ -776,6 +778,8 @@ func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, lo
+@@ -780,6 +782,8 @@ func NewLocalBackend(logf logger.Logf, logID logid.PublicID, sys *tsd.System, lo
  		}
  	}
  
@@ -52,7 +52,7 @@ index 014611a..a7cf32d 100644
  	return b, nil
  }
  
-@@ -1451,6 +1455,7 @@ func (b *LocalBackend) shutdown() {
+@@ -1455,6 +1459,7 @@ func (b *LocalBackend) shutdown() {
  		}
  	}
  	b.ctxCancel(errShutdown)
@@ -60,7 +60,7 @@ index 014611a..a7cf32d 100644
  	b.currentNode().shutdown(errShutdown)
  	b.extHost.Shutdown()
  	b.e.Close()
-@@ -3825,6 +3830,7 @@ func internalAndExternalInterfacesFrom(il netmon.InterfaceList, goos string) (in
+@@ -3834,6 +3839,7 @@ func internalAndExternalInterfacesFrom(il netmon.InterfaceList, goos string) (in
  	// We use an IPSetBuilder here to canonicalize the prefixes
  	// and to remove any duplicate entries.
  	var internalBuilder, externalBuilder netipx.IPSetBuilder
@@ -68,7 +68,7 @@ index 014611a..a7cf32d 100644
  	if err := il.ForeachInterfaceAddress(func(iface netmon.Interface, pfx netip.Prefix) {
  		if tsaddr.IsTailscaleIP(pfx.Addr()) {
  			return
-@@ -3832,7 +3838,7 @@ func internalAndExternalInterfacesFrom(il netmon.InterfaceList, goos string) (in
+@@ -3841,7 +3847,7 @@ func internalAndExternalInterfacesFrom(il netmon.InterfaceList, goos string) (in
  		if pfx.IsSingleIP() {
  			return
  		}
@@ -77,7 +77,7 @@ index 014611a..a7cf32d 100644
  			internalBuilder.AddPrefix(pfx)
  			return
  		}
-@@ -8681,6 +8687,9 @@ func (b *LocalBackend) sshServerOrInit() (_ SSHServer, err error) {
+@@ -8776,6 +8782,9 @@ func (b *LocalBackend) sshServerOrInit() (_ SSHServer, err error) {
  })
  
  func (b *LocalBackend) updateSELinuxHealthWarning() {
@@ -452,7 +452,7 @@ index d42c8fb..db4601e 100644
  		if isSynology {
  			ping = "/bin/ping"
 diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
-index 0d23572..35b62c2 100644
+index 1e8bfa7..a4c6b23 100644
 --- a/wgengine/router/osrouter/router_linux.go
 +++ b/wgengine/router/osrouter/router_linux.go
 @@ -366,12 +366,31 @@ func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {
@@ -500,7 +500,7 @@ index 0d23572..35b62c2 100644
  	// Clean up connmark rules
  	if err := r.nfr.DelConnmarkSaveRule(); err != nil {
  		r.logf("warning: failed to delete connmark rules: %v", err)
-@@ -613,6 +636,26 @@ func (r *linuxRouter) Set(cfg *router.Config) error {
+@@ -629,6 +652,26 @@ func (r *linuxRouter) Set(cfg *router.Config) error {
  		}
  	}
  
@@ -527,7 +527,7 @@ index 0d23572..35b62c2 100644
  	return errors.Join(errs...)
  }
  
-@@ -1653,9 +1696,41 @@ func mustRouteTable(num int) RouteTable {
+@@ -1669,9 +1712,41 @@ func mustRouteTable(num int) RouteTable {
  	},
  }
  
@@ -569,7 +569,7 @@ index 0d23572..35b62c2 100644
  	if getDistroFunc() == distro.UBNT {
  		return ubntIPRules
  	}
-@@ -1676,9 +1751,18 @@ func (r *linuxRouter) justAddIPRules() error {
+@@ -1692,9 +1767,18 @@ func (r *linuxRouter) justAddIPRules() error {
  			// Note: r is a value type here; safe to mutate it.
  			ru.Family = family.netlinkInt()
  			if ru.Mark != 0 {
@@ -590,7 +590,7 @@ index 0d23572..35b62c2 100644
  			ru.SuppressIfgroup = -1
  			ru.SuppressPrefixlen = -1
  			ru.Flow = -1
-@@ -1707,18 +1791,30 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
+@@ -1723,18 +1807,30 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
  				"rule", "add",
  				"pref", strconv.Itoa(rule.Priority + r.ipPolicyPrefBase),
  			}
@@ -622,7 +622,7 @@ index 0d23572..35b62c2 100644
  			}
  			rg.Run(args...)
  		}
-@@ -1748,8 +1844,10 @@ func (r *linuxRouter) delIPRules() error {
+@@ -1764,8 +1860,10 @@ func (r *linuxRouter) delIPRules() error {
  		return r.delIPRulesWithIPCommand()
  	}
  	var errAcc error
@@ -634,7 +634,7 @@ index 0d23572..35b62c2 100644
  			// Note: r is a value type here; safe to mutate it.
  			// When deleting rules, we want to be a bit specific (mention which
  			// table we were routing to) but not *too* specific (fwmarks, etc).
-@@ -1786,13 +1884,15 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
+@@ -1802,13 +1900,15 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
  	// unknown rules during deletion.
  	rg := newRunGroup([]int{2, 254}, r.cmd)
  
@@ -651,7 +651,7 @@ index 0d23572..35b62c2 100644
  			args := []string{
  				"ip", family.dashArg(),
  				"rule", "del",
-@@ -1800,7 +1900,7 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
+@@ -1816,7 +1916,7 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
  			}
  			if rule.Table != 0 {
  				args = append(args, "table", mustRouteTable(rule.Table).ipCmdArg())
