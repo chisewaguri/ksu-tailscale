@@ -84,7 +84,7 @@ start() {
         running || { rm -f "$PIDFILE"; tail -n 30 "$TS/tailscaled.log" >&2; return 1; }
         "$TS/bin/tailscale" status --json >/dev/null 2>&1 && return 0
     done
-    fail "Daemon did not become ready. Check its log."
+    fail "Tailscale did not start. See Settings > Log."
 }
 
 # Android reports its hostname as localhost, so name the device after the
@@ -133,7 +133,7 @@ set_bool() {
         off) val=false ;;
         *) fail "Usage: $0 $flag [on|off]" ;;
     esac
-    running || fail "Start the daemon first"
+    running || fail "Turn Tailscale on first."
     "$TS/bin/tailscale" set "--$flag=$val"
 }
 
@@ -170,7 +170,7 @@ mkdir -p "$TS" || fail "Could not create state directory"
 chmod 700 "$TS"
 exec 9>"$TS/control.lock" || fail "Could not open service lock"
 [ -x "$BB" ] || fail "Root manager BusyBox is unavailable"
-"$BB" flock -n 9 || fail "Another service operation is running"
+"$BB" flock -n 9 || fail "Another change is still running. Try again shortly."
 case "$1" in
     start) start && ensure_hostname ;;
     stop) stop ;;
@@ -188,26 +188,26 @@ case "$1" in
                 printf '%s\n' "$state" | grep -q '"AuthURL"[[:space:]]*:[[:space:]]*"https://' && exit 0
                 sleep 1
             done
-            fail "Sign-in URL is not ready. Refresh to check again."
+            fail "The sign-in page is not ready. Tap Sign in again."
         fi
         ;;
     disconnect) "$TS/bin/tailscale" down ;;
     rename)
         [ -n "$2" ] || fail "Enter a device name"
-        running || fail "Start the daemon first"
+        running || fail "Turn Tailscale on first."
         "$TS/bin/tailscale" set --hostname="$2" ;;
     advertise-exit-node|ssh|exit-node-allow-lan-access|accept-routes|accept-dns|shields-up)
         [ $# -eq 2 ] || fail "Usage: $0 $1 [on|off]"
         set_bool "$1" "$2" ;;
     exit-node)
         [ $# -eq 2 ] || fail "Usage: $0 exit-node NODE"
-        running || fail "Start the daemon first"
+        running || fail "Turn Tailscale on first."
         "$TS/bin/tailscale" set --exit-node="$2" ;;
     keep-awake)
         [ $# -eq 2 ] || fail "Usage: $0 keep-awake [on|off]"
         case "$2" in
             on)
-                [ -w /sys/power/wake_lock ] || fail "Kernel wakelock is unavailable"
+                [ -w /sys/power/wake_lock ] || fail "This device does not support Keep awake."
                 : > "$KEEP_AWAKE" || fail "Could not save keep-awake setting"
                 ;;
             off) rm -f "$KEEP_AWAKE" ;;
