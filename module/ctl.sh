@@ -52,6 +52,10 @@ launch_daemon() {
 # start replaces it. The first delay must outlast stop's one-second poll.
 supervise() {
     trap '' HUP
+    # Android freezes and kills an app's whole cgroup, and the WebUI starts this in the root manager's.
+    for cg in /sys/fs/cgroup /dev/cg2_bpf /acct /dev/memcg/apps /dev/cpuset /dev/cpuctl; do
+        [ ! -w "$cg/cgroup.procs" ] || echo 0 > "$cg/cgroup.procs"
+    done 2>/dev/null
     # Redirecting the call instead would leave copies of the lock and the caller's output open.
     exec </dev/null >/dev/null 2>&1 9>&-
     delay=5
