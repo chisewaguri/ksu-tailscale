@@ -6,12 +6,15 @@
 package ipnlocal
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 	"tailscale.com/ipn"
@@ -35,10 +38,7 @@ type androidWakelockConfig struct {
 	refresh    time.Duration
 }
 
-func (b *LocalBackend) startAndroidWakelock() {
-	if _, err := os.Stat("/dev/__properties__"); err != nil {
-		return
-	}
+func (b *LocalBackend) startAndroidWakelock(wg *sync.WaitGroup) {
 	cfg := androidWakelockConfig{
 		flagPath:   androidWakelockFlag,
 		lockPath:   androidWakeLockFile,
@@ -46,14 +46,19 @@ func (b *LocalBackend) startAndroidWakelock() {
 		ttl:        androidWakelockTTL,
 		refresh:    androidWakelockRefresh,
 	}
-	go b.runAndroidWakelock(b.ctx, cfg)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		b.runAndroidWakelock(b.ctx, cfg)
+	}()
 }
 
 func (b *LocalBackend) runAndroidWakelock(ctx context.Context, cfg androidWakelockConfig) {
 	kick := make(chan struct{}, 1)
+	hostsMode := androidHostsMode(androidHostsTargetFile)
 	var lastDesc string
 	syncDesc := func() {
-		desc := b.androidModuleDescription()
+		desc := b.androidModuleDescription(hostsMode)
 		if desc == lastDesc {
 			return
 		}
@@ -81,7 +86,7 @@ func (b *LocalBackend) runAndroidWakelock(ctx context.Context, cfg androidWakelo
 	runWakelockLoop(ctx, cfg, func() bool { return b.State() == ipn.Running }, kick)
 }
 
-func (b *LocalBackend) androidModuleDescription() string {
+func (b *LocalBackend) androidModuleDescription(hostsMode string) string {
 	st := b.StatusWithoutPeers()
 	var parts []string
 	switch b.State() {
@@ -113,9 +118,9 @@ func (b *LocalBackend) androidModuleDescription() string {
 	default:
 		parts = append(parts, "status: disconnected")
 	}
-	if prefs := b.Prefs(); prefs.Valid() && prefs.CorpDNS() {
-		if mode := androidHostsMode(androidHostsTargetFile); mode != "" {
-			parts = append(parts, "hosts: "+mode)
+	if hostsMode != "" {
+		if prefs := b.Prefs(); prefs.Valid() && prefs.CorpDNS() {
+			parts = append(parts, "hosts: "+hostsMode)
 		}
 	}
 	return strings.Join(parts, " | ")
@@ -148,17 +153,21 @@ func updateModuleDescription(propPath, desc string) error {
 	if err != nil {
 		return err
 	}
+	wantLine := "description=" + desc
 	lines := strings.Split(string(raw), "\n")
 	replaced := false
 	for i, line := range lines {
 		if strings.HasPrefix(line, "description=") {
-			lines[i] = "description=" + desc
+			if line == wantLine {
+				return nil
+			}
+			lines[i] = wantLine
 			replaced = true
 			break
 		}
 	}
 	if !replaced {
-		lines = append(lines, "description="+desc)
+		lines = append(lines, wantLine)
 	}
 	return os.WriteFile(propPath, []byte(strings.Join(lines, "\n")), 0o644)
 }
@@ -167,7 +176,7 @@ func updateModuleDescription(propPath, desc string) error {
 // and isRunning reports true. The finite timeout ensures a crashed or SIGKILLed
 // daemon cannot hold the device awake indefinitely.
 func runWakelockLoop(ctx context.Context, cfg androidWakelockConfig, isRunning func() bool, externalKick <-chan struct{}) {
-	flagCh := watchFlagDir(ctx, filepath.Dir(cfg.flagPath))
+	flagCh := watchFlagFile(ctx, cfg.flagPath)
 
 	var ticker *time.Ticker
 	var tickCh <-chan time.Time
@@ -193,10 +202,12 @@ func runWakelockLoop(ctx context.Context, cfg androidWakelockConfig, isRunning f
 			tickCh = nil
 		}
 	}
-	reconcile := func() {
+	reconcile := func(forceRefresh bool) {
 		_, err := os.Stat(cfg.flagPath)
 		if err == nil && isRunning() {
-			acquire()
+			if !held || forceRefresh {
+				acquire()
+			}
 			if ticker == nil {
 				ticker = time.NewTicker(cfg.refresh)
 				tickCh = ticker.C
@@ -212,22 +223,24 @@ func runWakelockLoop(ctx context.Context, cfg androidWakelockConfig, isRunning f
 		release()
 	}()
 
-	reconcile()
+	reconcile(false)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-externalKick:
-			reconcile()
+			reconcile(false)
 		case <-flagCh:
-			reconcile()
+			reconcile(false)
 		case <-tickCh:
-			reconcile()
+			reconcile(true)
 		}
 	}
 }
 
-func watchFlagDir(ctx context.Context, dir string) <-chan struct{} {
+func watchFlagFile(ctx context.Context, flagPath string) <-chan struct{} {
+	dir := filepath.Dir(flagPath)
+	want := filepath.Base(flagPath)
 	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
 	if err != nil {
 		return nil
@@ -246,12 +259,33 @@ func watchFlagDir(ctx context.Context, dir string) <-chan struct{} {
 	go func() {
 		buf := make([]byte, 4096)
 		for {
-			if _, err := f.Read(buf); err != nil {
+			n, err := f.Read(buf)
+			if err != nil {
 				return
 			}
-			select {
-			case ch <- struct{}{}:
-			default:
+			matched := false
+			for off := 0; off+unix.SizeofInotifyEvent <= n; {
+				ev := (*unix.InotifyEvent)(unsafe.Pointer(&buf[off]))
+				nameStart := off + unix.SizeofInotifyEvent
+				nameEnd := nameStart + int(ev.Len)
+				if nameEnd > n {
+					break
+				}
+				if ev.Mask&unix.IN_Q_OVERFLOW != 0 {
+					matched = true
+				} else if ev.Len > 0 {
+					name := string(bytes.TrimRight(buf[nameStart:nameEnd], "\x00"))
+					if name == want {
+						matched = true
+					}
+				}
+				off = nameEnd
+			}
+			if matched {
+				select {
+				case ch <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}()

@@ -7,6 +7,7 @@ package ipnlocal
 
 import (
 	"context"
+	"io"
 	"os"
 	"time"
 )
@@ -35,15 +36,28 @@ func (b *LocalBackend) runAndroidLogCap(ctx context.Context) {
 // copies and truncates because tailscaled's stderr stays open on the same inode.
 func capAndroidLog(path string, max int64) error {
 	fi, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil || fi.Size() <= max {
 		return err
 	}
-	data, err := os.ReadFile(path)
+	src, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path+".old", data, 0o600); err != nil {
+	defer src.Close()
+	dst, err := os.OpenFile(path+".old", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
+	}
+	_, copyErr := io.Copy(dst, src)
+	closeErr := dst.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
 	}
 	return os.Truncate(path, 0)
 }

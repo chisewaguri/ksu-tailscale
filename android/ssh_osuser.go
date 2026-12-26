@@ -7,20 +7,20 @@ import (
 	"os"
 	"os/user"
 	"runtime"
+	"sync"
 )
 
 var (
 	androidRootHomes  = []string{"/data/ssh/root", "/data/adb/tailscale"}
 	androidShellHomes = []string{"/data/ssh/shell", "/data/local/tmp"}
+	isAndroidOS       = sync.OnceValue(func() bool {
+		if runtime.GOOS != "linux" {
+			return false
+		}
+		_, err := os.Stat("/dev/__properties__")
+		return err == nil
+	})
 )
-
-func isAndroidOS() bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
-	_, err := os.Stat("/dev/__properties__")
-	return err == nil
-}
 
 func firstExistingDir(candidates []string, fallback string) string {
 	for _, dir := range candidates {

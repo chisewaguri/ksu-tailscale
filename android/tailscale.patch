@@ -103,33 +103,36 @@ index 392b64b..5f8c3e9 100644
  	env := newOSConfigEnv{
  		fs:              directFS{},
 diff --git a/net/dns/resolver/tsdns.go b/net/dns/resolver/tsdns.go
-index 5a79143..350bee1 100644
+index 5a79143..cf58291 100644
 --- a/net/dns/resolver/tsdns.go
 +++ b/net/dns/resolver/tsdns.go
-@@ -530,6 +530,19 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
+@@ -530,6 +530,17 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
  		// want to blend in everything from scutil --dns.
  		fallthrough
  	case "linux", "freebsd", "openbsd", "illumos", "solaris", "ios":
-+		if runtime.GOOS == "linux" && net.DefaultResolver.Dial != nil {
++		if runtime.GOOS == "linux" && net.DefaultResolver.Dial != nil && isAndroidResolver() {
 +			// Android has no /etc/resolv.conf, so forward raw peer DNS queries
 +			// through feature/androiddns's framed net.DefaultResolver.Dial hook.
-+			if _, err := os.Stat("/dev/__properties__"); err == nil {
-+				ans, err := queryViaResolverDial(ctx, net.DefaultResolver.Dial, q)
-+				if err != nil {
-+					metricDNSExitProxyErrorForward.Add(1)
-+					return nil, err
-+				}
-+				return ans, nil
++			ans, err := queryViaResolverDial(ctx, net.DefaultResolver.Dial, q)
++			if err != nil {
++				metricDNSExitProxyErrorForward.Add(1)
++				return nil, err
 +			}
++			return ans, nil
 +		}
 +
  		nameserver, err := stubResolverForOS()
  		if err != nil {
  			r.logf("stubResolverForOS: %v", err)
-@@ -570,6 +583,41 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
+@@ -570,6 +581,46 @@ func (r *Resolver) HandlePeerDNSQuery(ctx context.Context, q []byte, from netip.
  	}
  }
  
++var isAndroidResolver = sync.OnceValue(func() bool {
++	_, err := os.Stat("/dev/__properties__")
++	return err == nil
++})
++
 +func queryViaResolverDial(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), q []byte) ([]byte, error) {
 +	if len(q) > 0xffff {
 +		return nil, errors.New("DNS query too large")
@@ -452,7 +455,7 @@ index d42c8fb..db4601e 100644
  		if isSynology {
  			ping = "/bin/ping"
 diff --git a/wgengine/router/osrouter/router_linux.go b/wgengine/router/osrouter/router_linux.go
-index 1e8bfa7..a4c6b23 100644
+index 1e8bfa7..f94e137 100644
 --- a/wgengine/router/osrouter/router_linux.go
 +++ b/wgengine/router/osrouter/router_linux.go
 @@ -366,12 +366,31 @@ func (r *linuxRouter) onIPRuleDeleted(table uint8, priority uint32) {
@@ -527,14 +530,17 @@ index 1e8bfa7..a4c6b23 100644
  	return errors.Join(errs...)
  }
  
-@@ -1669,9 +1712,41 @@ func mustRouteTable(num int) RouteTable {
+@@ -1669,9 +1712,44 @@ func mustRouteTable(num int) RouteTable {
  	},
  }
  
-+var isAndroidOS = func() bool {
-+	_, err := os.Stat("/dev/__properties__")
-+	return err == nil
-+}
++var (
++	detectAndroidOS = sync.OnceValue(func() bool {
++		_, err := os.Stat("/dev/__properties__")
++		return err == nil
++	})
++	isAndroidOS = func() bool { return detectAndroidOS() }
++)
 +
 +// Android keeps default routes in per-network tables rather than main/default
 +// and marks netd DNS, dnsmasq, NetworkMonitor, and VpnService.protect sockets
@@ -569,7 +575,7 @@ index 1e8bfa7..a4c6b23 100644
  	if getDistroFunc() == distro.UBNT {
  		return ubntIPRules
  	}
-@@ -1692,9 +1767,18 @@ func (r *linuxRouter) justAddIPRules() error {
+@@ -1692,9 +1770,18 @@ func (r *linuxRouter) justAddIPRules() error {
  			// Note: r is a value type here; safe to mutate it.
  			ru.Family = family.netlinkInt()
  			if ru.Mark != 0 {
@@ -590,7 +596,7 @@ index 1e8bfa7..a4c6b23 100644
  			ru.SuppressIfgroup = -1
  			ru.SuppressPrefixlen = -1
  			ru.Flow = -1
-@@ -1723,18 +1807,30 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
+@@ -1723,18 +1810,30 @@ func (r *linuxRouter) addIPRulesWithIPCommand() error {
  				"rule", "add",
  				"pref", strconv.Itoa(rule.Priority + r.ipPolicyPrefBase),
  			}
@@ -622,7 +628,7 @@ index 1e8bfa7..a4c6b23 100644
  			}
  			rg.Run(args...)
  		}
-@@ -1764,8 +1860,10 @@ func (r *linuxRouter) delIPRules() error {
+@@ -1764,8 +1863,10 @@ func (r *linuxRouter) delIPRules() error {
  		return r.delIPRulesWithIPCommand()
  	}
  	var errAcc error
@@ -634,7 +640,7 @@ index 1e8bfa7..a4c6b23 100644
  			// Note: r is a value type here; safe to mutate it.
  			// When deleting rules, we want to be a bit specific (mention which
  			// table we were routing to) but not *too* specific (fwmarks, etc).
-@@ -1802,13 +1900,15 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
+@@ -1802,13 +1903,15 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
  	// unknown rules during deletion.
  	rg := newRunGroup([]int{2, 254}, r.cmd)
  
@@ -651,7 +657,7 @@ index 1e8bfa7..a4c6b23 100644
  			args := []string{
  				"ip", family.dashArg(),
  				"rule", "del",
-@@ -1816,7 +1916,7 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
+@@ -1816,7 +1919,7 @@ func (r *linuxRouter) delIPRulesWithIPCommand() error {
  			}
  			if rule.Table != 0 {
  				args = append(args, "table", mustRouteTable(rule.Table).ipCmdArg())
