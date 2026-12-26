@@ -3,6 +3,7 @@ MODDIR=${0%/*}
 TS=/data/adb/tailscale
 BH=/data/adb/modules/bindhosts
 until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done
+mkdir -p "$TS" && chmod 700 "$TS"
 enabled() { [ -d "$1" ] && [ ! -f "$1/disable" ] && [ ! -f "$1/remove" ]; }
 
 # Pick the hosts file netd reads. bindhosts, ZN-hostsredirect, or Magisk's
