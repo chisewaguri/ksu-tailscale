@@ -155,9 +155,16 @@ function App() {
   const exitNodeDialog = useRef<HTMLDialogElement>(null)
   const locked = useRef(false)
   const polling = useRef<Promise<unknown> | undefined>(undefined)
+  const queuedPoll = useRef(false)
+  const pageRef = useRef<Page>(page)
+  pageRef.current = page
 
   async function run(task: () => Promise<unknown>, quiet = false) {
-    if (locked.current || quiet && polling.current) return
+    if (locked.current) return
+    if (quiet && polling.current) {
+      queuedPoll.current = true
+      return
+    }
     if (!quiet) {
       locked.current = true
       setBusy(true)
@@ -172,8 +179,15 @@ function App() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      if (quiet) polling.current = undefined
-      else {
+      if (quiet) {
+        polling.current = undefined
+        if (queuedPoll.current && !locked.current && document.visibilityState === 'visible') {
+          queuedPoll.current = false
+          void run(refresh, true)
+        } else {
+          queuedPoll.current = false
+        }
+      } else {
         locked.current = false
         setBusy(false)
       }
@@ -181,9 +195,27 @@ function App() {
   }
 
   async function refresh() {
+    const activePage = pageRef.current
+    if (activePage === 'log') {
+      try {
+        const lines = await command('log')
+        // New text would drop the user's selection.
+        if (document.getSelection()?.isCollapsed !== false) setLog(lines)
+        setRefreshError('')
+      } catch (cause) {
+        setRefreshError(cause instanceof Error ? cause.message : String(cause))
+      }
+      return
+    }
+    const [statusResult, prefsResult, awakeResult] = await Promise.allSettled([
+      command('status'),
+      command('prefs'),
+      activePage === 'settings' ? command('keep-awake') : Promise.resolve(undefined),
+    ])
     let next: Status
     try {
-      next = parseStatus(await command('status'))
+      if (statusResult.status === 'rejected') throw statusResult.reason
+      next = parseStatus(statusResult.value)
       setStatus(next)
     } catch (cause) {
       setStatus(undefined)
@@ -193,17 +225,12 @@ function App() {
     try {
       if (next.BackendState === 'DaemonStopped') {
         setPrefs(emptyPrefs)
-        setKeepAwake(parseBool(await command('keep-awake')))
       } else {
-        const [prefsRaw, awakeRaw] = await Promise.all([command('prefs'), command('keep-awake')])
-        setPrefs(parsePrefs(prefsRaw))
-        setKeepAwake(parseBool(awakeRaw))
+        if (prefsResult.status === 'rejected') throw prefsResult.reason
+        setPrefs(parsePrefs(prefsResult.value))
       }
-      if (page === 'log') {
-        const lines = await command('log')
-        // New text would drop the user's selection.
-        if (document.getSelection()?.isCollapsed !== false) setLog(lines)
-      }
+      if (awakeResult.status === 'rejected') throw awakeResult.reason
+      if (awakeResult.value !== undefined) setKeepAwake(parseBool(awakeResult.value))
       setRefreshError('')
     } catch (cause) {
       setRefreshError(cause instanceof Error ? cause.message : String(cause))
