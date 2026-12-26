@@ -74,7 +74,7 @@ window.ksu = { exec(command, options, callback) {
     else { window.lastUnexpected = command; window[callback](1, '', 'Unexpected command') }
   }
   if (command.endsWith(' status') && delay) setTimeout(respond, delay)
-  else if (command.includes(' exit-node ') && slow) setTimeout(respond, slow)
+  else if ((command.includes(' exit-node ') || command.endsWith(' connect')) && slow) setTimeout(respond, slow)
   else respond()
 } }
 const assert = (value, message) => { if (!value) throw new Error(message) }
@@ -320,6 +320,18 @@ try {
   await wait(() => document.querySelector('dialog[open]'), 'Exit node dialog did not open for back test')
   window.history.back()
   await wait(() => !document.querySelector('dialog[open]') && document.querySelector('.hero'), 'Back did not close the open dialog on Home')
+  // Opening Log while Connect is pending should still open the sign-in URL.
+  status = { BackendState: 'DaemonStopped' }
+  document.dispatchEvent(new Event('visibilitychange'))
+  await wait(() => state() === 'Disconnected' && idle(), 'Stopped state did not show for mid-connect log check')
+  const signInsBefore = signIns
+  slow = 300
+  document.querySelector('.hero md-switch').click()
+  document.querySelector('[aria-label="Settings"]').click()
+  await wait(() => rowByLabel('Log'), 'Settings did not open while connecting')
+  rowByLabel('Log').click()
+  slow = 0
+  await wait(() => signIns === signInsBefore + 1 && idle(), 'Opening Log during Connect skipped sign-in')
   document.title = 'WebUI checks passed'
   document.querySelector('#result').textContent = 'WebUI checks passed: polling, single Connect, sign-in, no contact, sign in again, rename, exit nodes, settings page, turned on list, routes, MagicDNS, shields, SSH, keep awake, devices, search, log recovery.'
 } catch (error) {

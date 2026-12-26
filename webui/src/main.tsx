@@ -194,9 +194,9 @@ function App() {
     }
   }
 
-  async function refresh() {
+  async function refresh(includeStatus = false) {
     const activePage = pageRef.current
-    if (activePage === 'log') {
+    if (activePage === 'log' && !includeStatus) {
       try {
         const lines = await command('log')
         // New text would drop the user's selection.
@@ -207,10 +207,11 @@ function App() {
       }
       return
     }
-    const [statusResult, prefsResult, awakeResult] = await Promise.allSettled([
+    const [statusResult, prefsResult, awakeResult, logResult] = await Promise.allSettled([
       command('status'),
       command('prefs'),
       activePage === 'settings' ? command('keep-awake') : Promise.resolve(undefined),
+      activePage === 'log' ? command('log') : Promise.resolve(undefined),
     ])
     let next: Status
     try {
@@ -231,6 +232,8 @@ function App() {
       }
       if (awakeResult.status === 'rejected') throw awakeResult.reason
       if (awakeResult.value !== undefined) setKeepAwake(parseBool(awakeResult.value))
+      if (logResult.status === 'rejected') throw logResult.reason
+      if (logResult.value !== undefined && document.getSelection()?.isCollapsed !== false) setLog(logResult.value)
       setRefreshError('')
     } catch (cause) {
       setRefreshError(cause instanceof Error ? cause.message : String(cause))
@@ -369,7 +372,7 @@ function App() {
       if (name === 'connect' || name === 'disconnect') setPendingAction(name)
       try {
         await command(name)
-        const next = await refresh()
+        const next = await refresh(true)
         if (!next) return
         if (name === 'connect' && next.BackendState === 'NeedsLogin' && next.AuthURL) await openLogin(next.AuthURL)
       } finally {
@@ -411,7 +414,7 @@ function App() {
       setChange({ name, want })
       try {
         await command(name, value)
-        await refresh()
+        await refresh(true)
       } finally {
         setChange(undefined)
       }
