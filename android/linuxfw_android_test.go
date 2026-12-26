@@ -202,3 +202,40 @@ func TestAndroidConnmarkRestoreOutput(t *testing.T) {
 		t.Fatalf("mangle/PREROUTING duplicated: %v", preRules)
 	}
 }
+
+type countingIPTables struct {
+	iptablesInterface
+	existsCalls int
+	clearCalls  int
+}
+
+func (c *countingIPTables) Exists(table, chain string, args ...string) (bool, error) {
+	c.existsCalls++
+	return c.iptablesInterface.Exists(table, chain, args...)
+}
+
+func (c *countingIPTables) ClearChain(table, chain string) error {
+	c.clearCalls++
+	return c.iptablesInterface.ClearChain(table, chain)
+}
+
+func TestAndroidOffloadBypassNoopSkipsExists(t *testing.T) {
+	withAndroidLinux(t, true)
+	ipt4 := &countingIPTables{iptablesInterface: newFakeIPTables()}
+	if err := ipt4.NewChain("raw", "ts-prerouting"); err != nil {
+		t.Fatal(err)
+	}
+	routes := []netip.Prefix{netip.MustParsePrefix("192.168.50.0/24")}
+	iptr := &iptablesRunner{ipt4: ipt4}
+	if err := iptr.SetAndroidOffloadBypass(routes); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+	ipt4.existsCalls = 0
+	ipt4.clearCalls = 0
+	if err := iptr.SetAndroidOffloadBypass(routes); err != nil {
+		t.Fatalf("second sync: %v", err)
+	}
+	if ipt4.existsCalls != 0 || ipt4.clearCalls != 0 {
+		t.Fatalf("unchanged sync ran exists=%d clear=%d, want 0/0", ipt4.existsCalls, ipt4.clearCalls)
+	}
+}
