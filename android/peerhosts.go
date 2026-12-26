@@ -147,7 +147,8 @@ func watchAndroidHosts(ctx context.Context, path string, onChange func()) error 
 			for off := 0; off+unix.SizeofInotifyEvent <= n; {
 				ev := (*unix.InotifyEvent)(unsafe.Pointer(&buf[off]))
 				if ev.Mask&unix.IN_IGNORED != 0 {
-					// The file was replaced. Re-watch before notifying so rapid writes are not missed.
+					// Notify immediately so a missing file can be recreated, then re-watch and notify again.
+					onChange()
 					for {
 						var watchErr error
 						if ctrlErr := rawConn.Control(func(u uintptr) {

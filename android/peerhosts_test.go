@@ -150,6 +150,39 @@ func TestAndroidHostsWatch(t *testing.T) {
 		}
 	}
 
+	// Verify removing the file notifies immediately so a caller can recreate it,
+	// and that the watch reattaches once the file exists again.
+	for len(changed) > 0 {
+		<-changed
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("delete: no change seen before file recreation")
+	}
+	if err := os.WriteFile(path, []byte("d\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("recreate: no change seen after watch reattached")
+	}
+	for len(changed) > 0 {
+		<-changed
+	}
+	if err := os.WriteFile(path, []byte("e\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("post-recreate write: no change seen")
+	}
+
 	for len(changed) > 0 {
 		<-changed
 	}
