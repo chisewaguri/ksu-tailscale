@@ -7,13 +7,6 @@ export HOME=$TS
 export TS_LOGS_DIR=$TS
 export PATH="/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:/system/bin:$PATH"
 umask 077
-BB=$(command -v busybox 2>/dev/null || true)
-# Android's sh closes descriptors opened by exec in child processes, so
-# BusyBox flock could not see the lock below. BusyBox ash keeps them open.
-if [ -z "$TS_CTL_ASH" ] && [ -x "$BB" ]; then
-    export TS_CTL_ASH=1
-    exec "$BB" sh "$0" "$@"
-fi
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 running() {
@@ -21,11 +14,49 @@ running() {
     read -r pid < "$PIDFILE"
     case "$pid" in ''|*[!0-9]*) return 1 ;; esac
     [ "$pid" -gt 1 ] || return 1
-    case "$(readlink "/proc/$pid/exe")" in
+    case "$(readlink "/proc/$pid/exe" 2>/dev/null)" in
         "$TS/bin/tailscaled"|"$TS/bin/tailscaled (deleted)") kill -0 "$pid" 2>/dev/null ;;
         *) return 1 ;;
     esac
 }
+
+case "$1" in
+    status)
+        if running; then
+            exec "$TS/bin/tailscale" status --json
+        fi
+        printf '{"BackendState":"DaemonStopped"}\n'
+        exit 0
+        ;;
+    prefs)
+        if running; then
+            exec "$TS/bin/tailscale" debug localapi GET /localapi/v0/prefs
+        fi
+        printf '{}\n'
+        exit 0
+        ;;
+    keep-awake)
+        if [ $# -eq 1 ]; then
+            if [ -f "$KEEP_AWAKE" ]; then
+                printf 'true\n'
+            else
+                printf 'false\n'
+            fi
+            exit 0
+        fi
+        ;;
+    log) [ ! -f "$TS/tailscaled.log" ] || tail -n 100 "$TS/tailscaled.log"; exit 0 ;;
+    start|stop|connect|disconnect|rename|exit-node|advertise-exit-node|ssh|exit-node-allow-lan-access|accept-routes|accept-dns|shields-up) ;;
+    *) fail "Usage: $0 start|stop|status|prefs|connect|disconnect|log|rename NAME|exit-node NODE|keep-awake [on|off]|advertise-exit-node|exit-node-allow-lan-access|accept-routes|accept-dns|shields-up|ssh on|off" ;;
+esac
+
+BB=$(command -v busybox 2>/dev/null || true)
+# Android's sh closes descriptors opened by exec in child processes, so
+# BusyBox flock could not see the lock below. BusyBox ash keeps them open.
+if [ -z "$TS_CTL_ASH" ] && [ -x "$BB" ]; then
+    export TS_CTL_ASH=1
+    exec "$BB" sh "$0" "$@"
+fi
 
 # Boot services cannot see /storage/emulated/0, so join init's mount namespace
 # for Taildrop. Apps can list the shared /dev/pts and spot a root SSH terminal,
@@ -60,16 +91,20 @@ supervise() {
     exec </dev/null >/dev/null 2>&1 9>&-
     delay=5
     while :; do
+        started=$(date +%s 2>/dev/null || echo 0)
         # tailscaled truncates this log when it grows, so it has to be opened for append.
         launch_daemon "$TS/bin/tailscaled" --statedir="$TS" --socket="$TS/tailscaled.sock" --tun=tailscale0 >>"$TS/tailscaled.log" 2>&1 &
         pid=$!
         printf '%s\n' "$pid" > "$PIDFILE" || { kill "$pid"; return; }
         wait "$pid"
         code=$?
+        now=$(date +%s 2>/dev/null || echo 0)
+        [ "$started" -le 0 ] || [ $((now - started)) -lt 60 ] || delay=5
         sleep "$delay"
         [ "$(cat "$PIDFILE" 2>/dev/null)" = "$pid" ] || return
         printf 'tailscaled exited with code %s, restarting\n' "$code" >> "$TS/tailscaled.log"
-        [ "$delay" -ge 300 ] || delay=$((delay * 2))
+        delay=$((delay * 2))
+        [ "$delay" -le 300 ] || delay=300
     done
 }
 
@@ -86,7 +121,7 @@ start() {
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         sleep 1
         running || { rm -f "$PIDFILE"; tail -n 30 "$TS/tailscaled.log" >&2; return 1; }
-        "$TS/bin/tailscale" status --json >/dev/null 2>&1 && return 0
+        "$TS/bin/tailscale" status --json --peers=false >/dev/null 2>&1 && return 0
     done
     fail "Tailscale did not start. See Settings > Log."
 }
@@ -103,7 +138,7 @@ ensure_hostname() {
 
 stop() {
     if running; then
-        kill "$pid" || return 1
+        kill "$pid" 2>/dev/null || { running && return 1; }
         for _ in 1 2 3 4 5 6 7 8 9 10; do
             running || break
             sleep 1
@@ -141,35 +176,6 @@ set_bool() {
     "$TS/bin/tailscale" set "--$flag=$val"
 }
 
-case "$1" in
-    status)
-        if running; then
-            exec "$TS/bin/tailscale" status --json
-        fi
-        printf '{"BackendState":"DaemonStopped"}\n'
-        exit 0
-        ;;
-    prefs)
-        if running; then
-            exec "$TS/bin/tailscale" debug localapi GET /localapi/v0/prefs
-        fi
-        printf '{}\n'
-        exit 0
-        ;;
-    keep-awake)
-        if [ $# -eq 1 ]; then
-            if [ -f "$KEEP_AWAKE" ]; then
-                printf 'true\n'
-            else
-                printf 'false\n'
-            fi
-            exit 0
-        fi
-        ;;
-    log) [ ! -f "$TS/tailscaled.log" ] || tail -n 100 "$TS/tailscaled.log"; exit 0 ;;
-    start|stop|connect|disconnect|rename|exit-node|advertise-exit-node|ssh|exit-node-allow-lan-access|accept-routes|accept-dns|shields-up) ;;
-    *) fail "Usage: $0 start|stop|status|prefs|connect|disconnect|log|rename NAME|exit-node NODE|keep-awake [on|off]|advertise-exit-node|exit-node-allow-lan-access|accept-routes|accept-dns|shields-up|ssh on|off" ;;
-esac
 mkdir -p "$TS" || fail "Could not create state directory"
 chmod 700 "$TS"
 exec 9>"$TS/control.lock" || fail "Could not open service lock"
@@ -184,18 +190,20 @@ case "$1" in
         # Edit only this preference so reconnecting keeps the user's settings.
         "$TS/bin/tailscale" debug localapi PATCH /localapi/v0/prefs \
             '{"WantRunning":true,"WantRunningSet":true}' >/dev/null || exit 1
-        state=$("$TS/bin/tailscale" status --json) || exit 1
+        state=$("$TS/bin/tailscale" status --json --peers=false) || exit 1
         if printf '%s\n' "$state" | grep -q '"BackendState"[[:space:]]*:[[:space:]]*"NeedsLogin"'; then
             "$TS/bin/tailscale" debug localapi POST /localapi/v0/login-interactive >/dev/null || exit 1
             for _ in 1 2 3 4 5 6 7 8 9 10; do
-                state=$("$TS/bin/tailscale" status --json) || exit 1
+                state=$("$TS/bin/tailscale" status --json --peers=false) || exit 1
                 printf '%s\n' "$state" | grep -q '"AuthURL"[[:space:]]*:[[:space:]]*"https://' && exit 0
                 sleep 1
             done
             fail "The sign-in page is not ready. Tap Sign in again."
         fi
         ;;
-    disconnect) "$TS/bin/tailscale" down ;;
+    disconnect)
+        running || exit 0
+        "$TS/bin/tailscale" down ;;
     rename)
         [ -n "$2" ] || fail "Enter a device name"
         running || fail "Turn Tailscale on first."

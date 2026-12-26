@@ -167,3 +167,38 @@ func TestAndroidWakelockModuleDescription(t *testing.T) {
 		}
 	}
 }
+
+func TestAndroidWakelockFlagFilter(t *testing.T) {
+	dir := t.TempDir()
+	flagPath := filepath.Join(dir, "keep_awake")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch := watchFlagFile(ctx, flagPath)
+	if ch == nil {
+		t.Fatal("watchFlagFile returned nil")
+	}
+
+	unrelated := filepath.Join(dir, "tailscaled.state.tmp")
+	if err := os.WriteFile(unrelated, []byte("state"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(unrelated, filepath.Join(dir, "tailscaled.state")); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(dir, "tailscaled.state"))
+
+	select {
+	case <-ch:
+		t.Fatal("unrelated file activity triggered wakelock watcher")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	if err := os.WriteFile(flagPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		t.Fatal("creating keep_awake did not trigger wakelock watcher")
+	}
+}

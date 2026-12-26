@@ -8,14 +8,18 @@ package ipnlocal
 import (
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/tailscale/netlink"
 )
 
-var isAndroidTetherHost = func() bool {
-	_, err := os.Stat("/dev/__properties__")
-	return err == nil
-}
+var (
+	detectAndroidTetherHost = sync.OnceValue(func() bool {
+		_, err := os.Stat("/dev/__properties__")
+		return err == nil
+	})
+	isAndroidTetherHost = func() bool { return detectAndroidTetherHost() }
+)
 
 var androidNetlinkRuleList = netlink.RuleList
 

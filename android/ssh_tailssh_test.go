@@ -12,12 +12,8 @@ import (
 )
 
 func TestAndroidTailsshConfig(t *testing.T) {
-	if !strings.Contains(androidDefaultEnv, "/data/adb/ssh/bin") || !strings.Contains(androidDefaultEnv, "/system/bin") {
-		t.Fatalf("androidDefaultEnv missing expected directories: %q", androidDefaultEnv)
-	}
-	if got := androidSSHHostKeyDir + "/ssh_host_ed25519_key"; got != "/data/ssh/ssh_host_ed25519_key" {
-		t.Fatalf("unexpected host key path: %q", got)
-	}
+	forceAndroid = false
+	t.Cleanup(func() { forceAndroid = false })
 	if !isAndroid() {
 		if _, ok := androidSystemHostKeyFile("ed25519"); ok {
 			t.Fatal("androidSystemHostKeyFile should be inactive on non-Android hosts")
@@ -25,6 +21,15 @@ func TestAndroidTailsshConfig(t *testing.T) {
 		if _, ok := androidDefaultPath(); ok {
 			t.Fatal("androidDefaultPath should be inactive on non-Android hosts")
 		}
+	}
+	forceAndroid = true
+	gotKey, ok := androidSystemHostKeyFile("ed25519")
+	if !ok || gotKey != "/data/ssh/ssh_host_ed25519_key" {
+		t.Fatalf("androidSystemHostKeyFile = (%q, %v), want (/data/ssh/ssh_host_ed25519_key, true)", gotKey, ok)
+	}
+	gotPath, ok := androidDefaultPath()
+	if !ok || !strings.Contains(gotPath, "/data/adb/ssh/bin") || !strings.Contains(gotPath, "/system/bin") {
+		t.Fatalf("androidDefaultPath = (%q, %v), missing expected dirs", gotPath, ok)
 	}
 }
 

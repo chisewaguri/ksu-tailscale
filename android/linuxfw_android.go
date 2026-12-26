@@ -11,15 +11,19 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/types/logger"
 )
 
-var isAndroidLinux = func() bool {
-	_, err := os.Stat("/dev/__properties__")
-	return err == nil
-}
+var (
+	detectAndroidLinux = sync.OnceValue(func() bool {
+		_, err := os.Stat("/dev/__properties__")
+		return err == nil
+	})
+	isAndroidLinux = func() bool { return detectAndroidLinux() }
+)
 
 // addAndroidBase4 masquerades non-CGNAT sources leaving the Tailscale tunnel.
 // Tethered clients and Android sockets bound to physical interface IPs leave
@@ -189,15 +193,25 @@ func syncAndroidRawChain(ipt iptablesInterface, want [][]string) error {
 }
 
 func androidRawChainMatches(ipt iptablesInterface, listed []string, want [][]string) bool {
-	count := 0
+	var rules []string
 	for _, line := range listed {
 		if strings.HasPrefix(line, "-N ") || strings.HasPrefix(line, "-P ") {
 			continue
 		}
-		count++
+		rules = append(rules, strings.TrimPrefix(line, "-A ts-prerouting "))
 	}
-	if count != len(want) {
+	if len(rules) != len(want) {
 		return false
+	}
+	fastMatch := true
+	for i, args := range want {
+		if rules[i] != strings.Join(args, " ") {
+			fastMatch = false
+			break
+		}
+	}
+	if fastMatch {
+		return true
 	}
 	for _, args := range want {
 		exists, err := ipt.Exists("raw", "ts-prerouting", args...)

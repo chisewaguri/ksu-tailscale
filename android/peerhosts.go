@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -34,21 +35,30 @@ type androidHostEntry struct {
 	IP   netip.Addr
 }
 
+var (
+	androidHostsRewatchInterval = time.Second
+	bindhostsLockFiles          = []string{"/dev/bindhosts_lockfile", "/data/adb/modules/bindhosts/bindhosts_lockfile"}
+)
+
 func (b *LocalBackend) startAndroidHosts() {
 	if _, err := os.Stat("/dev/__properties__"); err != nil {
 		return
 	}
-	b.startAndroidWakelock()
+	var wg sync.WaitGroup
+	b.startAndroidWakelock(&wg)
 	go b.runAndroidLogCap(b.ctx)
 	raw, err := os.ReadFile(androidHostsTargetFile)
-	target := strings.TrimSpace(string(raw))
-	if err != nil || target == "" {
-		return
+	if target := strings.TrimSpace(string(raw)); err == nil && target != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b.runAndroidHosts(b.ctx, target)
+		}()
 	}
 	b.androidHostsDone = make(chan struct{})
 	go func() {
-		defer close(b.androidHostsDone)
-		b.runAndroidHosts(b.ctx, target)
+		wg.Wait()
+		close(b.androidHostsDone)
 	}()
 }
 
@@ -118,6 +128,11 @@ func watchAndroidHosts(ctx context.Context, path string, onChange func()) error 
 	}
 	// os.File puts the fd on Go's poller, so Close unblocks Read.
 	f := os.NewFile(uintptr(fd), "inotify")
+	rawConn, err := f.SyscallConn()
+	if err != nil {
+		f.Close()
+		return err
+	}
 	go func() {
 		<-ctx.Done()
 		f.Close()
@@ -129,35 +144,62 @@ func watchAndroidHosts(ctx context.Context, path string, onChange func()) error 
 			if err != nil {
 				return
 			}
-			onChange()
 			for off := 0; off+unix.SizeofInotifyEvent <= n; {
 				ev := (*unix.InotifyEvent)(unsafe.Pointer(&buf[off]))
 				if ev.Mask&unix.IN_IGNORED != 0 {
-					// The file was replaced. Watch the new one once it exists.
-					for ctx.Err() == nil {
-						if _, err := unix.InotifyAddWatch(fd, path, mask); err == nil {
+					// Notify immediately so a missing file can be recreated, then re-watch and notify again.
+					onChange()
+					for {
+						var watchErr error
+						if ctrlErr := rawConn.Control(func(u uintptr) {
+							_, watchErr = unix.InotifyAddWatch(int(u), path, mask)
+						}); ctrlErr != nil {
+							return
+						}
+						if watchErr == nil {
 							break
 						}
-						time.Sleep(time.Second)
+						select {
+						case <-ctx.Done():
+							return
+						case <-time.After(androidHostsRewatchInterval):
+						}
 					}
 				}
 				off += unix.SizeofInotifyEvent + int(ev.Len)
 			}
+			onChange()
 		}
 	}()
 	return nil
 }
 
+func isNumericPID(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // bindhostsBusy reports whether bindhosts.sh is rewriting the hosts file. It
 // holds a lock file with its PID while it runs.
 func bindhostsBusy() bool {
-	for _, lock := range []string{"/dev/bindhosts_lockfile", "/data/adb/modules/bindhosts/bindhosts_lockfile"} {
-		pid, err := os.ReadFile(lock)
+	for _, lock := range bindhostsLockFiles {
+		raw, err := os.ReadFile(lock)
 		if err != nil {
 			continue
 		}
+		pid := strings.TrimSpace(string(raw))
+		if !isNumericPID(pid) {
+			continue
+		}
 		// A crashed run leaves the file behind.
-		if _, err := os.Stat("/proc/" + strings.TrimSpace(string(pid))); err == nil {
+		if _, err := os.Stat("/proc/" + pid); err == nil {
 			return true
 		}
 	}

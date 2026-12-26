@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"sync"
 )
 
 const (
@@ -28,17 +29,22 @@ func init() {
 }
 
 // forceAndroid lets tests exercise Android-only paths on a desktop host.
-var forceAndroid bool
+var (
+	forceAndroid  bool
+	detectAndroid = sync.OnceValue(func() bool {
+		if runtime.GOOS != "linux" {
+			return false
+		}
+		_, err := os.Stat("/dev/__properties__")
+		return err == nil
+	})
+)
 
 func isAndroid() bool {
 	if forceAndroid {
 		return true
 	}
-	if runtime.GOOS != "linux" {
-		return false
-	}
-	_, err := os.Stat("/dev/__properties__")
-	return err == nil
+	return detectAndroid()
 }
 
 func androidSystemHostKeyFile(typ string) (string, bool) {

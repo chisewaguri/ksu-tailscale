@@ -35,4 +35,7 @@ func TestAndroidLogCap(t *testing.T) {
 	if got, _ := os.ReadFile(path); string(got) != "third\n" {
 		t.Fatalf("log: %q", got)
 	}
+	if err := capAndroidLog(filepath.Join(t.TempDir(), "missing.log"), 8); err != nil {
+		t.Fatalf("missing log returned error: %v", err)
+	}
 }

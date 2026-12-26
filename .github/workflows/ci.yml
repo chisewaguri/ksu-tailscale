@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check shell scripts
+        run: |
+          scripts="build.sh module/action.sh module/ctl.sh module/customize.sh module/hotinstall.sh module/service.sh module/tailscale module/uninstall.sh"
+          for s in $scripts; do
+            sh -n "$s"
+          done
+          shellcheck $scripts
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: webui/pnpm-lock.yaml
+
+      - name: Test and build WebUI
+        run: |
+          pnpm --dir webui install --frozen-lockfile
+          pnpm --dir webui test
+          pnpm --dir webui build

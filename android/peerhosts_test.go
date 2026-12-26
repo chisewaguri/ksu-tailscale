@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -105,6 +106,10 @@ func TestAndroidHostsPeers(t *testing.T) {
 }
 
 func TestAndroidHostsWatch(t *testing.T) {
+	oldInterval := androidHostsRewatchInterval
+	androidHostsRewatchInterval = 5 * time.Millisecond
+	t.Cleanup(func() { androidHostsRewatchInterval = oldInterval })
+
 	path := filepath.Join(t.TempDir(), "hosts")
 	if err := os.WriteFile(path, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -112,10 +117,15 @@ func TestAndroidHostsWatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	changed := make(chan struct{}, 8)
-	if err := watchAndroidHosts(ctx, path, func() { changed <- struct{}{} }); err != nil {
+	if err := watchAndroidHosts(ctx, path, func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	}); err != nil {
 		t.Fatal(err)
 	}
-	// Covers both in-place rewrites and replacement with a new file.
+	// Covers in-place rewrites, atomic replacement, and delete-then-recreate.
 	for i, write := range []func() error{
 		func() error { return os.WriteFile(path, []byte("a\n"), 0o644) },
 		func() error {
@@ -127,7 +137,6 @@ func TestAndroidHostsWatch(t *testing.T) {
 		},
 		func() error { return os.WriteFile(path, []byte("c\n"), 0o644) },
 	} {
-		time.Sleep(1500 * time.Millisecond)
 		for len(changed) > 0 {
 			<-changed
 		}
@@ -136,12 +145,44 @@ func TestAndroidHostsWatch(t *testing.T) {
 		}
 		select {
 		case <-changed:
-		case <-time.After(5 * time.Second):
+		case <-time.After(2 * time.Second):
 			t.Fatalf("write %d: no change seen", i)
 		}
 	}
 
-	time.Sleep(1500 * time.Millisecond)
+	// Verify removing the file notifies immediately so a caller can recreate it,
+	// and that the watch reattaches once the file exists again.
+	for len(changed) > 0 {
+		<-changed
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("delete: no change seen before file recreation")
+	}
+	if err := os.WriteFile(path, []byte("d\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("recreate: no change seen after watch reattached")
+	}
+	for len(changed) > 0 {
+		<-changed
+	}
+	if err := os.WriteFile(path, []byte("e\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("post-recreate write: no change seen")
+	}
+
 	for len(changed) > 0 {
 		<-changed
 	}
@@ -151,7 +192,32 @@ func TestAndroidHostsWatch(t *testing.T) {
 	select {
 	case <-changed:
 		t.Fatal("a sync with nothing to change triggered the watch")
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestAndroidHostsBindhostsBusy(t *testing.T) {
+	lock := filepath.Join(t.TempDir(), "bindhosts_lockfile")
+	oldLocks := bindhostsLockFiles
+	bindhostsLockFiles = []string{lock}
+	t.Cleanup(func() { bindhostsLockFiles = oldLocks })
+
+	if bindhostsBusy() {
+		t.Fatal("missing lockfile should not report busy")
+	}
+	for _, bogus := range []string{"", "\n", "self", "not-a-pid"} {
+		if err := os.WriteFile(lock, []byte(bogus), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if bindhostsBusy() {
+			t.Fatalf("lockfile %q should not report busy", bogus)
+		}
+	}
+	if err := os.WriteFile(lock, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !bindhostsBusy() {
+		t.Fatal("live PID lockfile should report busy")
 	}
 }
 
