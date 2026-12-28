@@ -136,6 +136,20 @@ ensure_hostname() {
     [ -z "$name" ] || "$TS/bin/tailscale" set --hostname="$name" >/dev/null 2>&1 || true
 }
 
+clear_hosts() {
+    target=$(cat "$TS/hosts_target" 2>/dev/null) || return 0
+    [ -f "$target" ] || return 0
+    grep -q '^# ksu-tailscale begin$' "$target" 2>/dev/null || return 0
+    tmp="$TS/hosts.cleanup.$$"
+    sed '/^# ksu-tailscale begin$/,/^# ksu-tailscale end$/d' "$target" > "$tmp" 2>/dev/null || {
+        rm -f "$tmp"
+        return 0
+    }
+    # write through the target so a bind mount keeps the same inode.
+    cat "$tmp" > "$target" 2>/dev/null || true
+    rm -f "$tmp"
+}
+
 stop() {
     if running; then
         kill "$pid" 2>/dev/null || { running && return 1; }
@@ -161,6 +175,8 @@ stop() {
             *) settings put global tether_offload_disabled "$prev" >/dev/null 2>&1 ;;
         esac && rm -f "$TS/tether_offload_prev"
     fi
+    # a killed daemon cannot run its hosts-sync shutdown cleanup.
+    clear_hosts
     prop=/data/adb/modules/ksu-tailscale/module.prop
     [ ! -f "$prop" ] || sed -i 's/^description=.*/description=status: stopped/' "$prop" 2>/dev/null || true
 }
